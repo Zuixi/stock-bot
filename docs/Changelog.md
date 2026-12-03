@@ -1,3 +1,22 @@
+## 2026-12-03 - test(reconcile): batch 域 DB-行权威的验收测试
+
+- 新增 `backend/tests/test_reconciliation_presence.py`：8 个 batch 域的语句映射（独立字面量
+  表，不从实现反推）、`share_float` 必须按 `float_date` 而非 `ann_date` 判存在、查询失败
+  fail-open、真库事故重放（账本为空但行在库 ⇒ `ok`；真空域仍 `stale`；只读不写账本）。
+- 真库用例只认 `TEST_DATABASE_URL`，无库/不可达时 skip，写入全部回滚（复用
+  `test_market_sentiment_composite_db.py` 的接法）。
+- 变异检查：临时把 `covered = sealed | present` 改回 `sealed`，事故重放与既有单测均转红，
+  证明测试确实钉住本次回归（非恰好通过）。
+
+## 2026-12-02 - fix(reconcile): batch 域覆盖以 DB 行数为权威
+
+- **假 stale 根因**：`share_float` / `repurchase` / `northbound` / `market_moneyflow` /
+  `global_index` 的每日 ingest 只落表、不写 `ingest_batches`，而 freshness 只认账本；
+  对账每轮每域仅封存 1 天，TuShare 停摆后账本永远追不上（真库表已到 12-02，页面报 11-11）。
+- **修复**：新增 `_present_days`（batch 域 → 模型/业务日期列）；覆盖 = 已封存 ∪ DB 有行。
+  已入库的日子不再计入 `missing_days`、不重复外呼，`latest_in_db` 回到真实数据日。
+- **门禁**：`test_every_batch_domain_has_a_presence_source` 钉住新增 batch 域必须登记行来源。
+
 ## 2026-11-11 - feat(research): 券商研报结构化切片（Wave 2 Plan 2）
 
 - **数据源**：东财研报列表（`reportapi.eastmoney.com/report/list`，固定参数 + UA/Referer、

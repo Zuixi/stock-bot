@@ -36,12 +36,15 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import ProgrammingError
 
 from app.models.daily_basic import DailyBasicIndicator
+from app.models.index_daily import IndexDaily
 from app.models.market_data import (
     BlockTrade,
     DragonTigerEntry,
     MarketLimitUpStockDaily,
+    MarketMoneyflowDaily,
     MarketSentimentDaily,
     MarketSentimentIntraday,
+    NorthboundDaily,
     SectorMoneyflowSnapshot,
     ShareFloat,
     StockPriceLimit,
@@ -158,6 +161,24 @@ _COVERAGE_SOURCES: dict[str, _CoverageSource] = {
 
 # 覆盖率报告的口径域（含已接入自愈的域：自愈与否不改变"最近覆盖多少"这个事实）
 COVERAGE_DOMAINS: tuple[str, ...] = tuple(_COVERAGE_SOURCES)
+
+#: batch 完整性域 → (模型, 业务日期列)。**DB 行是权威**（计划 p5–p7「不可变边界」：
+#: seal 不是权威）：该日已有行就说明该日数据已在库，不能因账本没封存而报缺口、重复外呼。
+#: 与 `_COVERAGE_SOURCES` 重叠的域口径必须一致（`share_float`/`repurchase` 的列选择
+#: 理由见上方注释）。已知天花板：`share_float` 按 `float_date` 判存在，而行是按
+#: `ann_date` 窗口采集的——有行只证明"该解禁日已有计划"，不证明采集窗口跑过；
+#: `global_index` 任一行即算覆盖，不校验当日每条指数都成功。两者与账本口径的粗粒度
+#: 一致，需要逐公告/逐指数完整性时再收紧。
+_BATCH_ROW_MODELS: dict[str, tuple[type[Any], str]] = {
+    "limit_up_stock_daily": (MarketLimitUpStockDaily, "trade_date"),
+    "dragon_tiger": (DragonTigerEntry, "trade_date"),
+    "block_trade": (BlockTrade, "trade_date"),
+    "share_float": (ShareFloat, "float_date"),
+    "repurchase": (StockRepurchase, "ann_date"),
+    "northbound": (NorthboundDaily, "trade_date"),
+    "market_moneyflow": (MarketMoneyflowDaily, "trade_date"),
+    "global_index": (IndexDaily, "trade_date"),
+}
 
 # 只读巡检域：**没有**补漏通道、也不该被塞进 `DOMAINS` 的域。
 # - `sector_moneyflow`：A 类，上游无历史接口，只能"当日必达"（15:15–16:25 多窗口）
@@ -393,6 +414,25 @@ async def _sealed_days(db: Any, domain: str, days: list[date]) -> set[date]:
         return set((await db.execute(stmt)).scalars())
     except Exception:  # noqa: BLE001 — 账本读不到 ⇒ 视为"未封存"（宁可多拉，不可漏补）
         logger.warning("sealed-day lookup unavailable (domain=%s)", domain, exc_info=True)
+        try:
+            await db.rollback()
+        except Exception:  # noqa: BLE001,S110 — 会话清理失败只能记日志
+            pass
+        return set()
+
+
+async def _present_days(db: Any, domain: str, days: list[date]) -> set[date]:
+    """该域在窗口内**实际有行**的交易日（DB 是权威，封存只是省外呼的优化）。"""
+    entry = _BATCH_ROW_MODELS.get(domain)
+    if entry is None or not days:
+        return set()
+    model, date_column = entry
+    col = getattr(model, date_column)
+    stmt = select(col).where(col.in_(days)).distinct()
+    try:
+        return {_as_date(d) for d in (await db.execute(stmt)).scalars()}
+    except Exception:  # noqa: BLE001 — 读不到 ⇒ 视为"未入库"（宁可多拉，不可漏补）
+        logger.warning("present-day lookup unavailable (domain=%s)", domain, exc_info=True)
         try:
             await db.rollback()
         except Exception:  # noqa: BLE001,S110 — 会话清理失败只能记日志
@@ -641,13 +681,18 @@ async def reconcile_market_data(
     }
 
     # ── 补充域（batch 完整性）：龙虎榜/大宗/解禁/回购/北向/资金流/全球指数/涨停事实 ──
-    # 这些域的空数据可能是合法事实（某日无榜/无解禁），所以完整性 = "有成功批次"，
-    # 而不是"行数 > 0"；否则每个空日都会被永久标成缺口、并无限重拉。
+    # 这些域的空数据可能是合法事实（某日无榜/无解禁），所以**不能**只看"行数 > 0"：
+    # 覆盖 = 已封存 **或** DB 已有行。没有任何行且未封存的空日仍会重拉（成功一次封存
+    # 一天，BATCH_REFETCH_LIMIT 限速）—— 有意的保守，不会无限循环。
+    # 只看 sealed 会把每日 ingest 已落库的日子误报成缺口，并在"每轮 1 天"的限速下
+    # 永远追不上（2026-12 真库事故）。
     for domain in DOMAINS:
         if DOMAIN_COMPLETENESS.get(domain) != "batch":
             continue
         sealed = await _sealed_days(db, domain, expected)
-        missing = [d for d in expected if d not in sealed]
+        present = await _present_days(db, domain, expected)
+        covered = sealed | present
+        missing = [d for d in expected if d not in covered]
         batch_refetched: list[date] = []
         if apply and missing and domain in scope:
             # 旧洞优先（`missing` 升序）：停摆最久的日子先补，避免永远只补最近几天。
@@ -665,7 +710,7 @@ async def reconcile_market_data(
                         f"{type(exc).__name__}: {exc}",
                     )
                     await db.rollback()
-        covered = sealed | set(batch_refetched)
+        covered = covered | set(batch_refetched)
         result["domains"][domain] = {
             "latest_in_db": max(covered).isoformat() if covered else None,
             "missing_days": [d.isoformat() for d in missing],

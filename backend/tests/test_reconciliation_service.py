@@ -201,7 +201,11 @@ def _seams(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         # 批次域的缺口补漏由 `test_reconcile_batch_domain_gap` 单独锁定。
         return set(days)
 
+    async def _present(db: Any, domain: str, days: list[date]) -> set[date]:
+        return set()
+
     monkeypatch.setattr(rc, "_sealed_days", _sealed)
+    monkeypatch.setattr(rc, "_present_days", _present)
 
     async def _commit(db: Any) -> None:
         state["commits"] += 1
@@ -501,6 +505,48 @@ async def test_reconcile_survives_adj_repair_failure(_seams: dict[str, Any]) -> 
     assert _seams["refetch"]["sentiment"] == [D15]  # 补洞失败后 sentiment 域照常补
 
 
+async def test_batch_domain_db_rows_are_coverage_authority(
+    _seams: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DB 行是权威：已入库的日不算缺口、不重拉，``latest_in_db`` 不能只看账本。
+
+    真库事故（2026-12）：表已更新到 12-02，但每日 ingest 不写账本，只有对账
+    ``_refetch_*`` 会封存且每轮限 1 天 ⇒ 页面把 5 个域报成停更数周（假 stale）。
+    """
+
+    async def _no_seal(db: Any, domain: str, days: list[date]) -> set[date]:
+        return set()
+
+    async def _present(db: Any, domain: str, days: list[date]) -> set[date]:
+        return {D14, D15} if domain == "northbound" else set()
+
+    monkeypatch.setattr(rc, "_sealed_days", _no_seal)
+    monkeypatch.setattr(rc, "_present_days", _present)
+
+    applied = await rc.reconcile_market_data(db=object(), only={"northbound"})
+    dom = applied["domains"]["northbound"]
+    assert dom["missing_days"] == [D16.isoformat()]  # 有行的 D14/D15 不是缺口
+    assert dom["refetched"] == [D16.isoformat()]  # 只补真正没有行的那天
+    assert _seams["refetch"]["northbound"] == [D16]
+
+    # 巡检（页面所用的 apply=False）同样以行数为准，而不是账本
+    inspected = await rc.reconcile_market_data(db=object(), apply=False, only={"northbound"})
+    dom = inspected["domains"]["northbound"]
+    assert dom["latest_in_db"] == D15.isoformat()
+    assert dom["status"] == "stale"  # D16 仍缺 ⇒ 如实报 stale
+
+    # 事故全貌：所有期望日都有行 + 账本全空 ⇒ 必须报 ok（不能假 stale）
+    async def _all_present(db: Any, domain: str, days: list[date]) -> set[date]:
+        return set(days) if domain == "northbound" else set()
+
+    monkeypatch.setattr(rc, "_present_days", _all_present)
+    healed = await rc.reconcile_market_data(db=object(), apply=False, only={"northbound"})
+    dom = healed["domains"]["northbound"]
+    assert dom["missing_days"] == []
+    assert dom["latest_in_db"] == D16.isoformat()
+    assert dom["status"] == "ok"
+
+
 async def test_reconcile_batch_domain_gap_refetches_and_reports(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -524,6 +570,9 @@ async def test_reconcile_batch_domain_gap_refetches_and_reports(
     async def _no_seal(db: Any, domain: str, days: list[date]) -> set[date]:
         return set()
 
+    async def _no_rows(db: Any, domain: str, days: list[date]) -> set[date]:
+        return set()
+
     async def _refetch(db: Any, day: date) -> dict[str, Any]:
         calls.append(day)
         return {"upserted": 1}
@@ -541,6 +590,7 @@ async def test_reconcile_batch_domain_gap_refetches_and_reports(
     monkeypatch.setattr(rc.market_day_service, "day_is_complete", _not_complete)
     monkeypatch.setattr(rc.market_day_service, "quote_day_stats", _quote_stats)
     monkeypatch.setattr(rc, "_sealed_days", _no_seal)
+    monkeypatch.setattr(rc, "_present_days", _no_rows)
     monkeypatch.setattr(rc, "_refetch_dragon_tiger", _refetch)
     monkeypatch.setattr(rc, "_commit", _commit)
 
@@ -577,6 +627,9 @@ async def test_refetch_failure_does_not_abort_other_days(
     async def _no_seal(db: Any, domain: str, days: list[date]) -> set[date]:
         return set()
 
+    async def _no_rows(db: Any, domain: str, days: list[date]) -> set[date]:
+        return set()
+
     async def _flaky(db: Any, day: date) -> dict[str, Any]:
         calls.append(day)
         if day == D14:
@@ -603,6 +656,7 @@ async def test_refetch_failure_does_not_abort_other_days(
     monkeypatch.setattr(rc.market_day_service, "day_is_complete", _not_complete)
     monkeypatch.setattr(rc.market_day_service, "quote_day_stats", _quote_stats)
     monkeypatch.setattr(rc, "_sealed_days", _no_seal)
+    monkeypatch.setattr(rc, "_present_days", _no_rows)
     monkeypatch.setattr(rc, "_refetch_dragon_tiger", _flaky)
     monkeypatch.setattr(rc, "_commit", _commit)
 

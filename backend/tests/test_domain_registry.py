@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlalchemy import Date
+
 from app.services import reconciliation_service as rc
 
 
@@ -42,3 +44,26 @@ def test_batch_domains_include_the_supplementary_ones() -> None:
         "global_index",
     ):
         assert domain in batch, f"{domain} 必须是 batch 完整性（空数据可能是合法事实）"
+
+
+def test_every_batch_domain_has_a_presence_source() -> None:
+    """batch 域必须能按 DB 行数判定覆盖（账本不是权威，DB 是权威）。"""
+    batch = {d for d, mode in rc.DOMAIN_COMPLETENESS.items() if mode == "batch"}
+    assert batch == set(rc._BATCH_ROW_MODELS), "新增 batch 域时必须同时登记 DB 行来源"
+    for domain, (model, column) in rc._BATCH_ROW_MODELS.items():
+        assert hasattr(model, column), f"{domain}: {model.__name__}.{column} 不存在"
+        if domain in rc._COVERAGE_SOURCES:
+            src = rc._COVERAGE_SOURCES[domain]
+            assert (model.__tablename__, column) == (src.table, src.date_column), (
+                f"{domain} 的行来源与覆盖率口径不一致（同一事实两套判据）"
+            )
+
+
+def test_batch_presence_columns_are_date_typed() -> None:
+    """存在性判据必须是日期列：拿时间戳/字符串列做 `IN (dates)` 会静默永不命中。"""
+    for domain, (model, column) in rc._BATCH_ROW_MODELS.items():
+        col_type = model.__table__.c[column].type
+        assert isinstance(col_type, Date), (
+            f"{domain}: {model.__name__}.{column} 的类型是 {col_type!r}，不是 Date —— "
+            "按日期窗口判存在性会静默失效"
+        )
