@@ -168,6 +168,7 @@ GET /sentiment/calendar?days=30
 GET /sentiment/trends?days=250
 GET /sentiment/metrics/{metric_key}?days=250
 GET /sentiment/pulse?days=60&benchmark=399006.SZ
+GET /limit-up/stock-history?days=20&min_streak=2&limit=300
 ```
 
 公共头（**契约字段，不是 UI 装饰**）：
@@ -216,6 +217,62 @@ Web 附加增强（可失败、不影响主路径）：`source` 当前只有 `lo
 - 本地 `index_dailies` 未落中证1000，故不提供 `000852.SH`；未知 benchmark → 404。
 - 前端「情绪脉搏」：左侧阶段栏 + 4 张 small multiples（共享时间轴、hover 联动）+
   指数对比图；详情页的背景带与 pulse 用同一套 `regime`。
+
+### 个股涨停事实多日读面 `GET /limit-up/stock-history`（2026-11-11）
+
+单表读面：`market_limit_up_stock_daily`（**唯一事实源**，回补后 261 个交易日 / 4.4 万行）。
+行 = 股票、列 = 交易日；后端**只聚合**，不重算连板、不插值、不写库、不缓存。
+
+- 参数：`days` 5–60（默认 20）、`min_streak` 0–10（默认 2；`0` = 全部含仅炸板票）、
+  `limit` 1–1000（默认 300，超出部分由 `truncated` + `total` 披露）。
+- `as_of` = 事实表自身的 `max(trade_date)`（不是"今天"），空表时回落 `latest_quote_date`。
+- `dates` **只含有事实行的交易日**：某天整表缺行时进 `missing_dates`，
+  `degraded_reason="facts_gap"`。**不插全 `none` 的空列** —— 空列等于断言"那天没人涨停"。
+- 单元格状态（固定顺序 `is_lu > is_zb > prev_is_lu`）：`limit_up` 收盘涨停 /
+  `broken` 炸板 / `dropped` 昨日涨停今日断板 / `none` **未上榜**。`none` ≠ 停牌 ≠ 未涨停
+  （事实表行集是候选窗口，不是全市场）。`streak` 只在 `limit_up` 格有值。
+- 行聚合：`max_streak` / `boards`（涨停次数）/ `broken_days` / `last_limit_up` /
+  `current_status` / `current_streak`；排序 `current_streak DESC, max_streak DESC,
+  boards DESC, last_limit_up DESC, symbol ASC`。
+- 无数据回 **200 + `degraded_reason`**（`no_fact_rows` / `facts_gap`），不 404/500；
+  参数越界 422。
+- 前端消费点：**`/market?tab=lifecycle` 分区的第一张卡「热度股追踪」**（`HeatStockMatrix`，
+  `features/market/lifecycle/`）。2026-11-12 曾把它降级成轮次抽屉里的一条 45 格窄条，同日晚改为
+  恢复成整表并回到分区首位——窄条既看不清"这只票最近怎么走"，又让同一份事实有两处不同尺度的读法；
+  轮次抽屉（`EpisodeDrawer`）现在只留本轮关键字段，**不再**画矩阵。
+  整表形态：行=股票（整行可点 → `/company/:symbol`，名称为真实链接），列=交易日，`10D/20D/30D/60D` ×
+  `≥2板/≥1板/全部` 读法控件在卡内；单元格语义不变（数字=连板高度 / 炸 / 断 / ·），图例固定写明
+  "空白不等于停牌"。跌停方向不渲染本卡（该端点只有涨停侧事实）。
+  `window.days ≠ window.samples` 时如实说明"历史不足，不插值"；**不**随
+  `mode=close|intraday` 切换（事实表只冻结收盘判定）。
+
+### 生命周期读面（2026-11-12，`/market?tab=lifecycle`）
+
+三个新端点（公开读，全部读时计算/读穿缓存，不物化新表）：
+
+```
+GET /limit-up/lifecycle?days=15|30|45|60|90&sort=hot|space|fade|new&stage=all|first|board|broken|dropped&min_boards=1..10&limit=1..500&direction=up|down
+GET /limit-up/movers?date=&limit=1..100&mode=close|intraday&direction=up|down
+GET /limit-up/premium-stats?days=30..250
+```
+
+- **episode（轮次）**：该股在窗口内 hot day（有事实行的交易日）的极大连续段；断 1 个交易日
+  即新轮次。字段：`start_date/end_date/days/boards/broken_days/dropped_days/max_streak/
+  stage/still_hot/age/seal_time_first/seal_fund_latest/seal_ratio_latest/break_count_total`。
+  `age` 按**交易日**计（自然日会把长假读成退潮）。
+- **`hot` 排序**先看今日阶段（board 0 / first 1 / broken 2 / dropped 3 / silent 4），再看
+  `still_hot`、封板时间升序、封单比降序、最高板、代码 —— 已断板的票不得排在今日 3 连板之前。
+- **今日异动 6 组**：`space`(≥4连板) / `promoted`(2-3) / `first`(窗口内首次上板) /
+  `revived`(曾上板后再首板) / `broken`(炸板) / `dropped`(断板)。每组后端排好序并各自截断。
+- **次日溢价统计**：样本 = 涨停事实行 + 次一交易日（交易日配对由 SQL 用日期数组给出，不猜日历），
+  跳过次日停牌/缺行（缺失 ≠ 0%）。桶：封板时间 5 档 × 板高 4 档；`n<20 → low_sample`。
+  `window.samples` 报**被采样**的天数（服务多取 1 天只为提供"次日"）。
+- **跌停方向**：`direction=down` 读 `market_limit_down_stock_daily`，字段映射
+  `is_dt→is_lu / is_open(跌停打开)→is_zb / prev_is_dt→prev_is_lu`，封板三列恒 NULL。
+  对账口径：`count(is_dt) per day == market_sentiment_daily.dt_count`（262 天 0 偏差）。
+- **盘中**：`mode=intraday` 只支持涨停方向，用东财涨停池构造时点快照（不落库），
+  `source="eastmoney_intraday"` + `degraded_reason="intraday_partial"`（无历史 →
+  `revived`/`dropped` 恒空）；池不可用 → `intraday_fallback=true` 回落收盘。
 
 ### 降级矩阵
 

@@ -1,6 +1,7 @@
 """Watchlist endpoints: list watchlists, add/remove/reorder watchlist items."""
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
 
@@ -10,10 +11,34 @@ from app.schemas.watchlist import (
     WatchlistItemOut,
     WatchlistOut,
     WatchlistReorderIn,
+    WatchMarketStatusOut,
 )
-from app.services import watchlist_service
+from app.services import watchlist_market_service, watchlist_service
 
 router = APIRouter()
+
+
+# ⚠️ 静态路径必须声明在任何 `/{symbol}` 形式的路径参数路由**之前**：FastAPI 按声明
+# 顺序匹配，`/{symbol}` 在前会把 `/market-status` 当成 symbol="market-status"。
+# 本 router 目前没有 `/{symbol}` 路由（只有 `/items/{symbol}`），但新增时务必守住这条。
+@router.get("/market-status", response_model=WatchMarketStatusOut)
+async def get_watchlist_market_status(
+    db: DbDep,
+    cache: CacheDep,
+    user: CurrentUserDep,
+    days: int = Query(default=watchlist_market_service.DEFAULT_DAYS, ge=5, le=60),
+    mode: Literal["close", "intraday"] = "close",
+) -> WatchMarketStatusOut:
+    """当前用户的自选 + 今日涨停态（只读叠加读面；不写库、不缓存结果）。
+
+    无自选 → `degraded_reason="no_watchlist"`；事实表空 → `no_fact_rows` 且仍逐只回
+    symbol。两者都回 200：这是数据状态，不是请求错误。
+    """
+    assert user.user_id is not None
+    payload = await watchlist_market_service.get_market_status(
+        db, cache, user.user_id, days=days, mode=mode
+    )
+    return WatchMarketStatusOut.model_validate(payload)
 
 
 @router.get("", response_model=list[WatchlistOut])

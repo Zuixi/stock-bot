@@ -62,6 +62,8 @@ export interface BackendMetricSeries {
     as_of_source: "published_at" | "period" | null;
     published_at: string | null;
     caliber_version: string | null;
+    missing_reason: string | null;
+    coverage: number | null;
   }[];
 }
 
@@ -266,6 +268,9 @@ export interface MetricSeriesPoint {
   asOfSource: AsOfSource | null;
   publishedAt: string | null;
   caliberVersion: string | null;
+  /** 缺数原因码（Ruling 61）：NULL 点自带原因，否则前端只看到断点。 */
+  missingReason: string | null;
+  coverage: number | null;
 }
 
 export interface MetricSeries {
@@ -457,6 +462,8 @@ function mapMetricSeries(s: BackendMetricSeries): MetricSeries {
       asOfSource: p.as_of_source,
       publishedAt: p.published_at,
       caliberVersion: p.caliber_version,
+      missingReason: p.missing_reason,
+      coverage: p.coverage,
     })),
   };
 }

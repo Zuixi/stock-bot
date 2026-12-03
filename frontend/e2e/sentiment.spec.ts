@@ -297,10 +297,46 @@ const TRENDS = {
   insufficient_history: false,
 };
 
-/** 统一装好已登录会话 + 三个读面（单个用例可覆盖其中任意一个）。 */
+/**
+ * `GET /api/v1/metrics/series?scope_key=market&metric_key=market_sentiment_composite&range=1y`：
+ * hero 下方走势图的读面（后端 `MetricSeriesOut` 形状）。含一个 NULL 日
+ * （`below_publish_weight`）—— 断点纪律必须有可断言的断点。
+ */
+const COMPOSITE_SERIES = {
+  scope_key: "market",
+  metric_key: "market_sentiment_composite",
+  name: "市场情绪综合指数",
+  unit: null,
+  tier: "calc",
+  freq: "daily",
+  source: "local_calc",
+  source_mismatch: false,
+  caliber_version: "s1.13-v1",
+  caliber_version_registered: "s1.13-v1",
+  range: "366d",
+  period_from: "2025-11-12",
+  limit: 5000,
+  truncated: false,
+  points: [
+    { period: "2026-10-09", value: 41.23, source: "local_calc", freq: "daily", as_of: null, as_of_source: null, published_at: "2026-10-09T18:00:00", caliber_version: "s1.13-v1", missing_reason: null, coverage: 1.0 },
+    { period: "2026-10-12", value: null, source: "local_calc", freq: "daily", as_of: null, as_of_source: null, published_at: "2026-10-12T18:00:00", caliber_version: "s1.13-v1", missing_reason: "below_publish_weight", coverage: 0.23 },
+    { period: "2026-10-13", value: 38.51, source: "local_calc", freq: "daily", as_of: null, as_of_source: null, published_at: "2026-10-13T18:00:00", caliber_version: "s1.13-v1", missing_reason: null, coverage: 0.88 },
+    { period: "2026-10-14", value: 35.02, source: "local_calc", freq: "daily", as_of: null, as_of_source: null, published_at: "2026-10-14T18:00:00", caliber_version: "s1.13-v1", missing_reason: null, coverage: 1.0 },
+    { period: "2026-10-15", value: 27.55, source: "local_calc", freq: "daily", as_of: null, as_of_source: null, published_at: "2026-10-15T18:00:00", caliber_version: "s1.13-v1", missing_reason: null, coverage: 0.84 },
+    { period: "2026-10-16", value: 32.82, source: "local_calc", freq: "daily", as_of: null, as_of_source: null, published_at: "2026-10-16T18:00:00", caliber_version: "s1.13-v1", missing_reason: null, coverage: 1.0 },
+  ],
+};
+
+
+/** 统一装好已登录会话 + 四个读面（单个用例可覆盖其中任意一个）。 */
 async function mockStack(
   page: Page,
-  overrides: { composite?: unknown; metrics?: unknown; trends?: unknown } = {},
+  overrides: {
+    composite?: unknown;
+    metrics?: unknown;
+    trends?: unknown;
+    series?: unknown;
+  } = {},
 ) {
   await page.route("**/auth/session", (route) =>
     route.fulfill({
@@ -321,6 +357,13 @@ async function mockStack(
       status: 200,
       contentType: "application/json",
       body: JSON.stringify(overrides.metrics ?? METRIC_SEEDS.map(metricRow)),
+    }),
+  );
+  await page.route("**/api/v1/metrics/series*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(overrides.series ?? COMPOSITE_SERIES),
     }),
   );
   await page.route("**/api/v1/market/sentiment/trends*", (route) =>
@@ -352,6 +395,42 @@ test("hero：合成值 + 分位轨 + 「N/11 个成分指标 · 生效权重」�
   await expect(page.getByTestId("sentiment-hero")).toContainText("有效样本 1260");
   // 页头一句话状态（不是 · 拼接清单）
   await expect(page.getByTestId("sentiment-state")).toContainText("当日由 3/11 个成分指标合成");
+});
+
+test("走势图：hero 下方渲染近一年折线（canvas），末点标值、NULL 日留断点", async ({ page }) => {
+  await mockStack(page);
+  await page.goto("/sentiment");
+
+  const trend = page.getByTestId("sentiment-composite-trend");
+  await expect(trend).toBeVisible();
+  // 折线真的画出来（echarts canvas），不是只有标题
+  await expect(trend.locator("canvas")).toHaveCount(1);
+  // 断点纪律必须就地说明（普通用户也要知道缺口是"没发布"，不是"忘了画"）
+  await expect(trend).toContainText("断点 = 当日未发布");
+  await expect(trend).toContainText("不插值");
+  // 样本账本：6 个交易日 · 有效 5 · 未发布 1（fixture 里恰一个 below_publish_weight）
+  await expect(page.getByTestId("sentiment-trend-foot")).toContainText(
+    "窗口 6 个交易日 · 有效 5 · 未发布 1",
+  );
+});
+
+test("走势图：序列读面失败时如实说暂不可得，不画空图", async ({ page }) => {
+  // mockStack 已给 series 200；后注册的 route 优先（LIFO），本用例只让序列读面 404
+  await mockStack(page);
+  await page.route("**/api/v1/metrics/series*", (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Not Found" }),
+    }),
+  );
+  await page.goto("/sentiment");
+
+  const trend = page.getByTestId("sentiment-composite-trend");
+  await expect(page.getByTestId("sentiment-trend-unavailable")).toContainText(
+    "综合指数走势暂不可得",
+  );
+  await expect(trend.locator("canvas")).toHaveCount(0);
 });
 
 test("新鲜度：stale=true 必须明写滞后几天 + 日历期望日（不得把期望日说成「已齐备」）", async ({
@@ -519,6 +598,11 @@ test("端点未就绪（404）：hero 如实说暂不可得，不显示占位数
   );
   await page.route("**/api/v1/market/sentiment/trends*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(TRENDS) }),
+  );
+  // 走势图的序列读面同样未就绪（404 不触发 auth:unauthorized —— 与 401 不同，
+  // 不会登出页面，只让图区自己退化）
+  await page.route("**/api/v1/metrics/series*", (route) =>
+    route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ detail: "Not Found" }) }),
   );
 
   await page.goto("/sentiment");

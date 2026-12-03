@@ -1,0 +1,227 @@
+/* 今日异动流（`MoversPanel`）—— 分组 chip + 40px 明细行。
+ *
+ * 窄屏契约：面板自身 `width: 100%`、明细表 `table-layout: fixed`，所有定宽列都是
+ * 20-70px 级别的窄列，名字列吃剩余宽度并省略号截断。故 390px 视口下**不会**出现
+ * 横向滚动，也不会把某一列挤没（缺值一律是文字，不靠颜色占位）。
+ *
+ * 色值全部走全局令牌（theme.css）。本文件不新增颜色令牌 —— 只有 `.movers-watch`
+ * 需要金色，那个按 StockTable 既有做法内联在组件里。 */
+
+.movers-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* ── 头部 ─────────────────────────────────────────────── */
+.movers-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.movers-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.movers-date,
+.movers-total {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* ── 分组 chip 行（可换行，chip 是真实 <button>） ────────── */
+.movers-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.movers-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 2px 10px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--text-secondary);
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.movers-chip:hover {
+  color: var(--text-primary);
+  background: var(--hover);
+}
+
+.movers-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 选中态：accent 前景 + accent 淡底（`--hover` 即 accent 的 6% 叠色） */
+.movers-chip--active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--hover);
+  font-weight: 600;
+}
+
+.movers-chip__count {
+  font-size: 11px;
+  color: inherit;
+}
+
+/* ── 明细表 ───────────────────────────────────────────── */
+.movers-table {
+  /* 决策列表**不横向铺满**：100% 宽度会让「名称」吃掉 1000px 空白，眼睛每次都要
+   * 从左扫到右才能读到板数/封板（1440px 实测）。720px 是"名称+四个窄列"的自然宽度，
+   * 超过它的空间留给面板留白，行信息保持左对齐的紧凑扫读。 */
+  width: 100%;
+  max-width: 720px;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.movers-table th {
+  height: 26px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: left;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.movers-table td {
+  height: 40px; /* 行高契约：40px */
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-primary);
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--border);
+}
+
+.movers-table tbody tr {
+  height: 40px;
+}
+
+.movers-table tbody tr:hover {
+  background: var(--hover);
+}
+
+.movers-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* 列宽：只有窄列定宽，名字列吃剩余（合计 242px，390px 视口下仍有 ≥100px 给名字） */
+.movers-cell-watch {
+  width: 34px;
+  padding: 0 !important;
+  text-align: center;
+}
+
+.movers-table th:nth-child(3) {
+  width: 70px;
+}
+
+.movers-table th:nth-child(4) {
+  /* 封板 `HH:MM` 需要 ~50px：44px 会把 "09:25" 截成 "09:…"（实测 1440px 下也截）。 */
+  width: 52px;
+}
+
+.movers-table th:nth-child(5) {
+  width: 50px;
+}
+
+.movers-table th:nth-child(6) {
+  width: 44px;
+}
+
+/* 名称 + 代码：整块可点（跳详情），名字截断、代码不缩 */
+.movers-ident {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.movers-ident:hover .movers-name {
+  color: var(--accent);
+}
+
+.movers-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.movers-code {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+/* 板数徽标：中性色，不用 --up/--down（那是价格方向语义，`direction=down` 时会被读反） */
+.movers-badge {
+  display: inline-block;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--text-primary);
+  background: var(--hover);
+  border-radius: 4px;
+}
+
+.movers-cell-num {
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.movers-action {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* 表头"自选"用屏读文本占位（列本身窄到放不下字） */
+.movers-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 星标按钮：单元格已收到 34px，按钮自身去掉横向内边距才放得下 */
+.movers-watch {
+  padding: 0;
+}

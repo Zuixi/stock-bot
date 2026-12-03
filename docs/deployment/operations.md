@@ -70,7 +70,7 @@ alembic downgrade -1
 
 ```bash
 curl -s localhost/api/v1/market/data-freshness | head -c 400   # 各表最新业务时间 / 缺口 / 上游状态
-curl -s localhost/api/v1/health | head -c 200                  # version / commit / 依赖健康
+docker exec backend_api python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8000/health').read().decode())"   # version / commit（容器内 /health；网关下无 /api/v1/health 路由）
 ```
 
 对账式自愈的设计目标：宿主睡眠、Docker Desktop Resource Saver、容器重启、任务异常之后，系统**在恢复点自动收敛到完整状态**，不依赖"定时任务准点跑"。因此排查数据缺口的第一步不是找那条失败日志，而是看新鲜度端点报了哪些缺口。

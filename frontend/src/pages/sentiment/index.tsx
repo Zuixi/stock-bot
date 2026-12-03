@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchMetricLatest, type MetricLatest } from "@/shared/api/industryResearch";
+import { fetchMetricLatest, fetchMetricSeries, type MetricLatest } from "@/shared/api/industryResearch";
 import { fetchSentimentTrends } from "@/shared/api/limitUp";
 import { formatCnDate } from "@/shared/ui";
 import {
   CompositeHero,
+  CompositeTrendChart,
   SENTIMENT_GROUPS,
   SENTIMENT_METRIC_KEYS,
   SentimentModuleIndex,
@@ -22,16 +23,18 @@ import "@/features/sentiment/sentiment.css";
  * 每个值都带口径（`metric-dictionary` 已裁定的原文）与数据 vintage（`as_of` / `freq` /
  * `caliber_version` / `missing_reason`）。故本页：
  *  - **没有 Tab**：左侧粘性模块索引 + 单列滚动（Tab 会把模块藏起来，与"读出台"相反）；
- *  - **没有图表**：绝大多数指标是"当前值 + 窗口/新鲜度"，一个数不需要图；
+ *  - **只有一张图**：hero 下方的综合指数近一年走势（情绪是逐日序列，趋势本身就是信息）；
+ *    其余指标是"当前值 + 窗口/新鲜度"，一个数不需要图；
  *  - **只有一个模块表 + 一个渲染器**（`features/sentiment/moduleTable.ts` / `SentimentModulePanel`）；
- *  - **只有 hero 是卡片**，其余是发丝分隔的平面面板。
+ *  - **只有 hero 是卡片**，其余（含走势图）是发丝分隔的平面面板。
  *
- * 取数：三个受保护读面各一次（综合指数端点 / 通用指标读面 / 后端已算好的历史分位）。
+ * 取数：四个受保护读面各一次（综合指数端点 / 通用指标读面 / 后端已算好的历史分位 /
+ * composite 的日频序列）。
  * 不主动轮询行情——本页是日频、可复核的读数。但**追平之前**必须能自动更新：
- *  - 三个 query 都 `refetchOnWindowFocus: true`（覆盖 `App.tsx` 的全局 `false`）——用户切屏回来即拉最新；
+ *  - 各 query 均 `refetchOnWindowFocus: true`（覆盖 `App.tsx` 的全局 `false`）——用户切屏回来即拉最新；
  *  - 只在 composite `stale === true`（落后）时挂 5 分钟低频探测，后端追平后 `stale` 转 false ⇒ 自动停；
  *    **不**用 `provisional === true` 作轮询条件：临时值能持续一天以上，拿它轮询是空转；
- *  - composite 的 `asOf` 一变就让 metrics / trends 一起重取，否则会出现"hero 是今天、下方模块是昨天"。
+ *  - composite 的 `asOf` 一变就让 metrics / trends / composite-series 一起重取，否则会出现"hero 是今天、下方是昨天"。
  */
 
 function fmtWeight(v: number | null): string {
@@ -125,6 +128,16 @@ export default function SentimentPage() {
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: true,
   });
+  // hero 下方的走势图：S1.2 通用读面读 composite 的日频序列（写面模块声明的官方读路，
+  // Redis 缓存）。窗口取 1y（≈ 240 个交易日）：普通用户要的是"这一年情绪怎么走"，
+  // 更长的窗口交给 /market-sentiment-metric 详情页的 dataZoom。
+  const compositeSeriesQuery = useQuery({
+    queryKey: ["sentiment", "composite-series", "market", "market_sentiment_composite", "1y"],
+    queryFn: () => fetchMetricSeries("market", "market_sentiment_composite", "1y"),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: true,
+  });
+
 
   /**
    * hero 与下方模块必须讲同一天：composite 的 `asOf` 一变（例如 17:30 后 hero 前进到当日、
@@ -141,6 +154,7 @@ export default function SentimentPage() {
     if (prev === null || compositeAsOf === null || prev === compositeAsOf) return;
     void queryClient.invalidateQueries({ queryKey: ["sentiment", "metrics"] });
     void queryClient.invalidateQueries({ queryKey: ["sentiment", "trends"] });
+    void queryClient.invalidateQueries({ queryKey: ["sentiment", "composite-series"] });
   }, [compositeAsOf, queryClient]);
 
   const metricsByKey = useMemo(
@@ -177,6 +191,13 @@ export default function SentimentPage() {
                 data={compositeQuery.data}
                 isLoading={compositeQuery.isLoading}
                 isError={compositeQuery.isError}
+              />
+            ) : null}
+            {group.key === "result" ? (
+              <CompositeTrendChart
+                data={compositeSeriesQuery.data}
+                isLoading={compositeSeriesQuery.isPending}
+                isError={compositeSeriesQuery.isError}
               />
             ) : null}
             {group.modules

@@ -51,14 +51,11 @@ export function ModuleSideNav({
       style={{
         borderInlineEnd: "1px solid var(--border)",
         background: "var(--bg-panel)",
-        // ⚠️ **不要在这里写 `position: sticky` + `height: calc(100vh - N)`**（Phase 1 实测的坑）：
-        // Sider 一旦有了显式高度，`Layout` 的 flex 行高就变成"最高的那个子项"，而 `Content`
-        // 是 `flex: auto` ⇒ **它会被拉到与 Sider 等高**，页脚被顶到视口外 → 整页多出约 106px
-        // 的纯浪费高度（实测：`数据面` Tab 内容不足一屏，scrollHeight 却从 900 涨到 973）。
-        // 正确做法是让这一列**自然高度**（等于内容高度），再把滚动交给它自己的
-        // `overflowY` —— 配合 `MainLayout` 里 `Layout` 的 `alignItems: flex-start`，
-        // 侧栏既不会撑高页面，也不会被内容列拉长。
-        maxHeight: "calc(100vh - 64px)",
+        // App-shell（2026-11-18 owner 裁定）：行区已是「视口剩余高」的固定高 flex 容器
+        // （见 MainLayout 根注释），这一列默认 align-stretch 即满高，且**不在任何滚动
+        // 上下文里** ⇒ 无需 sticky/显式高度/alignSelf——滚动只发生在 main panel（Content）。
+        // 菜单超高由自身 `overflowY` 滚动，`overscrollBehavior` 防滚动链穿透到 main panel。
+        // （Phase 1 的「sticky 陷阱」注释与同日的 sticky 补丁均被本方案取代。）
         overflowY: "auto",
         overscrollBehavior: "contain",
       }}

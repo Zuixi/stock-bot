@@ -17,6 +17,7 @@ import type { ColumnsType, TableProps } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
 import { ChangeText, DegradedNotice, SectionCard, formatCnDate } from "@/shared/ui";
 import { LimitUpLadder } from "@/features/market/components";
+import { BoardTrendCard } from "@/features/market/components/BoardTrendCard";
 import { StockTable } from "@/features/market/components/StockTable";
 import { ApiError } from "@/shared/api/client";
 import { fetchConceptDetail, fetchConceptStocks, type Echelon } from "@/shared/api/concept";
@@ -263,6 +264,9 @@ export default function ConceptBoardPage() {
             </Col>
           </Row>
         ) : null}
+
+        {/* 趋势卡独立查询、组件内自兜底：趋势源失败只空掉本卡，KPI/梯队/成分不受影响。 */}
+        {board ? <BoardTrendCard boardCode={boardCode} /> : null}
 
         {data ? (
           <SectionCard title="板内连板梯队" asof={data.as_of}>

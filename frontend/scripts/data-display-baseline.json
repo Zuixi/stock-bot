@@ -30,6 +30,7 @@
     "src/features/market/components/dataFace/ShareFloatTable.tsx",
     "src/features/market/components/format.ts",
     "src/features/sentiment/components/CompositeHero.tsx",
+    "src/features/sentiment/components/CompositeTrendChart.tsx",
     "src/features/sentiment/components/SentimentModulePanel.tsx",
     "src/features/sentiment/metricDetailFormat.ts",
     "src/features/sentiment/metricFormat.ts",

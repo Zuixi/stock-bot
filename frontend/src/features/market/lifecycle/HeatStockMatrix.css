@@ -1,0 +1,158 @@
+/* 热度股追踪（行=股票，列=交易日）：单元格底色 = 涨停热度阶，炸/断/未上榜各有文本。
+ * 涨色（--up 的色相 rgba(198,40,40)）与 warn 色（#d46b08 / 暗色 #faad14）在 theme.css
+ * 里都没有 alpha 阶，故组件根自定义 `--heat-*` 两套主题值（同 LimitUpLadder 的做法）。 */
+
+.heat-matrix {
+  --heat-h1: rgba(198, 40, 40, 0.16);
+  --heat-h2: rgba(198, 40, 40, 0.32);
+  --heat-h3: rgba(198, 40, 40, 0.5);
+  --heat-h4: rgba(198, 40, 40, 0.68);
+  --heat-broken: rgba(212, 107, 8, 0.18);
+  --heat-broken-text: #d46b08;
+
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+:root[data-theme="dark"] .heat-matrix {
+  --heat-h1: rgba(242, 85, 90, 0.2);
+  --heat-h2: rgba(242, 85, 90, 0.36);
+  --heat-h3: rgba(242, 85, 90, 0.54);
+  --heat-h4: rgba(242, 85, 90, 0.72);
+  --heat-broken: rgba(250, 173, 20, 0.2);
+  --heat-broken-text: #faad14;
+}
+
+/* ── 控件行 ───────────────────────────────────────────── */
+.heat-matrix__controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.heat-matrix__note {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.heat-matrix__caliber {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* ── 股票列 ───────────────────────────────────────────── */
+.heat-matrix__stock {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.25;
+}
+
+.heat-matrix__stock-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.heat-matrix__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heat-matrix__symbol {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.heat-matrix__badge {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.heat-matrix__badge--up {
+  background: var(--heat-h3);
+  color: var(--text-primary);
+}
+
+.heat-matrix__badge--warn {
+  background: var(--heat-broken);
+  color: var(--heat-broken-text);
+}
+
+.heat-matrix__badge--muted {
+  background: var(--hover);
+  color: var(--text-secondary);
+}
+
+.heat-matrix__heat {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* 「仅炸板」：窗口内从未封板、只炸过——更弱的一档，别读成板高 */
+.heat-matrix__heat--unsealed {
+  font-style: italic;
+}
+
+/* 行可点开个股页（行内的真实链接仍走自己的语义） */
+.heat-matrix__row {
+  cursor: pointer;
+}
+
+/* ── 单元格 ───────────────────────────────────────────── */
+.heat-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.heat-cell--lu1 {
+  background: var(--heat-h1);
+}
+
+.heat-cell--lu2 {
+  background: var(--heat-h2);
+}
+
+.heat-cell--lu3 {
+  background: var(--heat-h3);
+}
+
+.heat-cell--lu4 {
+  background: var(--heat-h4);
+}
+
+.heat-cell--broken {
+  background: var(--heat-broken);
+  color: var(--heat-broken-text);
+}
+
+.heat-cell--dropped {
+  background: var(--hover);
+  color: var(--text-secondary);
+}
+
+.heat-cell--none {
+  color: var(--text-secondary);
+}
+
+/* ── 图例 ─────────────────────────────────────────────── */
+.heat-matrix__legend {
+  font-size: 12px;
+  color: var(--text-secondary);
+}

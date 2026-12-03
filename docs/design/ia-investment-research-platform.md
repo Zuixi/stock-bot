@@ -3,7 +3,7 @@
 > 冻结日期：2026-10-12。**本文是 10 个一级导航与旧路由迁移的唯一权威**，Task 5 的前端导航骨架按本文实现。
 > 上游契约：[`docs/specs/S0-platform-contracts.md`](../specs/S0-platform-contracts.md) §S0.2（路由表 / 分区 / redirect 契约）；
 > 结构转录：[`plans/2026-10-12-investment-research-platform-ia.md`](../../plans/2026-10-12-investment-research-platform-ia.md) §3.1 / §3.2 / §3.3。
-> 既有路由的唯一真相：[`frontend/src/app/router/route-manifest.ts`](../../frontend/src/app/router/route-manifest.ts)（15 条；`index.tsx` 由它生成 `<Route>`）；
+> 既有路由的唯一真相：[`frontend/src/app/router/route-manifest.ts`](../../frontend/src/app/router/route-manifest.ts)（全量路由清单，旧路由 14 条见 §4；`index.tsx` 由它生成 `<Route>`）；
 > 既有导航：[`frontend/src/app/layouts/MainLayout.tsx`](../../frontend/src/app/layouts/MainLayout.tsx)（5 个 tab）。
 >
 > **本文不定义徽标计数语义**（`ingested_count` / `curated_count` 的含义不在本层）——徽标计数语义见 `docs/design/metric-dictionary.md` §4.1（Task 4 产出）。本文只定义「哪里放徽标、徽标数据从哪来」。
@@ -145,7 +145,7 @@
 | 工具 | 路由 | 权限（沿用既有口径） | 说明 |
 |---|---|---|---|
 | 全局搜索 | `/search?q=` | **待定** | 跨股票 / 行业 / 指数 / 概念 / 资讯。**可见性待定**：它不在 10 个导航内，且结果面横跨「资讯」，而资讯本身是待定；按裁定只能记待定，不得由既有实现反推。**资讯结果面按资讯模块最终权限收敛**——既有顶栏 `SearchBar` 走免登录的 `/api/v1/stocks`、且已渲染在公开的 `/market` 上，这只作先例参考，**不构成新路由的授权依据** |
-| 自选 | **抽屉（无独立路由）** | 登录即可 | 任意页面可加自选 / 打标签，**不离开上下文** |
+| 自选 | **抽屉（顶栏★，2026-11-18 兑现）+ `/watchlist` 独立页 + `/me?tab=watchlist`** | 登录即可 | 任意页面可加自选 / 打标签，**不离开上下文** |
 | 我的 | `/me` | **登录即可** | 自选 · 标签 · 我的行业 · 提醒（`?tab=watchlist` / `?tab=tags`）；沿用既有 `RequireAuth`（无具体权限参数） |
 
 **明确不含 `/calendar`。** 事件日历已推迟到 Wave 3：Wave 1 零消费方（最近的消费方是 Wave 3 的「政策到期提醒」与「财报披露日」），把没有当期消费者的东西当前置「地基」是给它发免死金牌。落到 Wave 3 的 `S4.12` 之一。
@@ -155,18 +155,18 @@
 
 ---
 
-## 4. 完整路由表（既有 15 条，一条不漏）
+## 4. 完整路由表（既有 14 条，一条不漏）
 
 > **本节 = 路由契约的单一登记处（Ruling 29 / Ruling 56.1）**：它由**两个**表块组成——
-> ① 下方「既有 15 条」旧路由表（S0.2 冻结，8 redirect + 7 保留，**只增不改**）；
+> ① 下方「既有 14 条」旧路由表（S0.2 冻结，7 redirect + 7 保留，**只增不改**）；
 > ② 「S1.x 新增路由的登记（Ruling 56.1）」表（Wave 1 起新增的真功能页，
 > `/market/global` 等）。**凡在 `route-manifest.ts` 声明的路由都必须落在其中一个表块里**；
 > 早期把新增路由只挂在 `frontend/scripts/check-routes.mjs` 的 `ALLOWED_EXTRA` 白名单上，
 > 使「今天真的存在的路由」在契约文档里不可见（review 指出后由 Ruling 56.1 收口）。
-> 两块的**净效果算术各自独立**：旧表块的 `8 redirect + 7 保留` 不因新增页面路由而改变
+> 两块的**净效果算术各自独立**：旧表块的 `7 redirect + 7 保留` 不因新增页面路由而改变
 > （新增的不是 redirect），故 `check-routes.mjs` 的两组算术断言保持原样、不重算。
 
-旧路由集合以 `frontend/src/app/router/route-manifest.ts` 为准（**合计 15 条**）。spec §S0.2 的 redirect 表列了 13 条，**漏了 `/`（landing）与 `/login`**：这两条语义未变，按「保留（语义未变）」补入本表。**一条都不能直接删。**
+旧路由集合以 `frontend/src/app/router/route-manifest.ts` 为准（**合计 14 条**）。spec §S0.2 的 redirect 表列了 13 条，**漏了 `/`（landing）与 `/login`**：这两条语义未变，按「保留（语义未变）」补入本表。**一条都不能直接删。**
 
 | # | 旧路由 | 新位置 | 处理 |
 |---|---|---|---|
@@ -182,17 +182,16 @@
 | 10 | `/stock/:symbol` | `/company/:symbol` | redirect |
 | 11 | `/research` | `/industry` | redirect |
 | 12 | `/research/:industryKey` | `/industry/:industryKey` | redirect |
-| 13 | `/watchlist` | `/me?tab=watchlist` | redirect |
-| 14 | `/tags` | `/me?tab=tags` | redirect |
-| 15 | `/tags/:tagName` | `/me?tab=tags&name=:tagName` | redirect |
+| 13 | `/tags` | `/me?tab=tags` | redirect |
+| 14 | `/tags/:tagName` | `/me?tab=tags&name=:tagName` | redirect |
 
 **参数名差异（转录校对，按既有代码用词）**：spec §S0.2 表里写 `/market/industry/:l1`、`/market/industry/:l1/:l2`（简写），既有代码是 `:level1Code` / `:level2Code`。**同一路由、同一语义**，本表按既有代码的参数名书写；redirect 目标（现仅 `/market/industry`）与 spec §S0.2 逐字一致。
 
-**redirect 契约（Ruling 30 修正后：8 redirect + 7 保留）**：本表 15 条旧路由中 **8 条 redirect、7 条保留**（「13 条」是 spec §S0.2 表的行数 = `8 redirect + 3 保留` 再 `+2` 补入项，**不是** redirect 条数——13 这个数会把保留误读成 redirect）。8 条 redirect 必须真跳转（301/302 或前端 `<Navigate replace>` 均可），**不得静默 404**；保留类路由语义不变。
+**redirect 契约（Ruling 30 修正后：7 redirect + 7 保留）**：本表 14 条旧路由中 **7 条 redirect、7 条保留**（「13 条」是 spec §S0.2 表的行数 = `8 redirect + 3 保留` 再 `+2` 补入项，**不是** redirect 条数——13 这个数会把保留误读成 redirect；2026-11-18 `/watchlist` 已从 redirect 升回真页面，故 redirect 由 8 降为 7）。7 条 redirect 必须真跳转（301/302 或前端 `<Navigate replace>` 均可），**不得静默 404**；保留类路由语义不变。
 
 > **Ruling 30（redirect 不得把"今天可用的页面"换成"今天的占位页"）**：`/market/hot-sectors/:category` 与 `/market/concept/:boardCode` 原本被判为 redirect 到 `/market/heatmap`，但热力图在 Task 5 时点**只是「规划中」占位页**——两条来源路由却是**今天就有数据的真页面**（且有站内入口指向它们）。照原表实施 = 把可用页面降级成占位页，属**功能性回退**；同时 redirect 由前端重建目标串，会**静默丢掉来源 URL 的其它 query 参数**（实测 `SectorHeatmap` 的 `?board=` 就被吞掉）。故这两行退回「保留（语义未变）」，**合并视图推迟到 S1.5**（真热力图落地时由该任务决定是否吸收这两个视图）。
 >
-> **新增规则（对一切 redirect 生效）**：**任何 redirect 必须保留来源 URL 的其它 query 参数，不得只构造目标自己的 query 串。**（本条为预防性规则；当前 8 条 redirect 均无额外 query——凡来源无 query 者不受影响。机械检测**暂缓**：静态判定"哪些 query 属于目标、哪些属于来源"需要运行期语义，硬写会产出脆弱门禁。）
+> **新增规则（对一切 redirect 生效）**：**任何 redirect 必须保留来源 URL 的其它 query 参数，不得只构造目标自己的 query 串。**（本条为预防性规则；当前 7 条 redirect 均无额外 query——凡来源无 query 者不受影响。机械检测**暂缓**：静态判定"哪些 query 属于目标、哪些属于来源"需要运行期语义，硬写会产出脆弱门禁。）
 
 **redirect 后各路由的权限（沿用既有口径，[ADR 0008](../decisions/0008-research-read-requires-permission.md)；无权限者 403 页，不是放开）**
 
@@ -202,12 +201,12 @@
 | `/stock/:symbol` → `/company/:symbol` | **公开（免登录）** | ADR 0008「`/stock/:symbol` 维持免登录」，redirect 不改变可见性 |
 | `/index/:tsCode` → `/market/index/:tsCode` | **公开（免登录）** | ADR 0008「`/index/:tsCode` 维持免登录」（且新位置在 `/market/**` 之下） |
 | `/research`、`/research/:industryKey` → `/industry*` | **`research:read`**（必须继续兑现，**不得放宽为「登录即可」**） | ADR 0008 明文：router 级 `require_permissions("research:read")` + 前端 `RequireAuth permissions={["research:read"]}`；「只要求登录」已被 ADR 0008 否决 |
-| `/watchlist`、`/tags`、`/tags/:tagName` → `/me*` | **登录即可**（无具体权限） | 既有 `RequireAuth` |
+| `/watchlist`（2026-11-18 起为真页面）、`/tags`、`/tags/:tagName` → `/me*` | **登录即可**（无具体权限） | 既有 `RequireAuth` |
 | `/`（landing）、`/login` | 公开（免登录） | 既有：landing 不套 `MainLayout`，登录页本身必须可匿名访问 |
 
 **新目标路由的建立归属（Task 5；本节是「今天是 404」的完整清单，逐条核对完毕）**
 
-下表 = 上面 15 条旧路由里**所有今天尚不存在的跳转目标**（**8 行 = 8 条 redirect 的目标；`/search` 那行是顶栏工具目标页、非 redirect**）。按 `frontend/src/app/router/index.tsx` 实测，该文件当前只有 `/`、`/login`、`/market`、`/research`、`/research/:industryKey`、`/market/category`、`/market/industry/:level1Code`、`/market/industry/:level1Code/:level2Code`、`/market/hot-sectors/:category`、`/market/concept/:boardCode`、`/index/:tsCode`、`/stock/:symbol`、`/watchlist`、`/tags`、`/tags/:tagName` 这 15 条）：
+下表 = 上面 14 条旧路由里**所有今天尚不存在的跳转目标**（**8 行 = 7 条 redirect 的目标 + `/search` 顶栏工具目标页（非 redirect）**）。按 `frontend/src/app/router/index.tsx` 实测，该文件当时（Task 5 时点）只有 `/`、`/login`、`/market`、`/research`、`/research/:industryKey`、`/market/category`、`/market/industry/:level1Code`、`/market/industry/:level1Code/:level2Code`、`/market/hot-sectors/:category`、`/market/concept/:boardCode`、`/index/:tsCode`、`/stock/:symbol`、`/watchlist`、`/tags`、`/tags/:tagName` 这 15 条（历史快照；2026-11-18 起路由唯一真相是 `route-manifest.ts`，`/watchlist` 已升回真页面）：
 
 | # | 今天不存在的目标（§4 表中的新位置） | 服务的旧路由 | 说明 |
 |---|---|---|---|
@@ -217,7 +216,7 @@
 | 4 | `/company/:symbol` | `/stock/:symbol` | 带参变体；`/stock/:symbol` 的 redirect 落到这里 |
 | 5 | `/industry` | `/research` | **裸路径**；须兑现 `research:read`（见上表） |
 | 6 | `/industry/:industryKey` | `/research/:industryKey` | 带参变体；同样须兑现 `research:read` |
-| 7 | `/me`（接收 `?tab=watchlist` / `?tab=tags` / `?tab=tags&name=`） | `/watchlist`、`/tags`、`/tags/:tagName` | 三个 tab 变体都要能渲染 |
+| 7 | `/me`（接收 `?tab=watchlist` / `?tab=tags` / `?tab=tags&name=`） | `/tags`、`/tags/:tagName` | 三个 tab 变体都要能渲染；`/watchlist` 已升为独立页，但 `/me?tab=watchlist` 仍须能渲染同一面板 |
 | 8 | `/search`（接收 `?q=`） | —（§3 顶栏全局工具，非 redirect） | 与 `/me` 同属顶栏工具的目标页；可见性**待定** |
 
 > **`/market/heatmap` 不在本表内（Ruling 30）**：它是 S1.5 的新页面，**不是任何 redirect 的目标**；Task 5 只把路由与「规划中」占位建好（供 S1.5 替换实现），**不把任何今天可用的页面 redirect 到它**。
@@ -226,19 +225,19 @@
 > 已存在的目标（`/market`、`/market/industry/:level1Code`、`/market/industry/:level1Code/:level2Code`、`/`、`/login`）**不需要新建**，只在需要时改语义。
 > **Ruling 30 追加**：`/market/hot-sectors/:category` 与 `/market/concept/:boardCode` 也不再是「需要新目标的旧路由」——它们**原地保留**（今天就有真页面），故不进本表。
 
-> **redirect 净效果（供 Task 5 逐条照做，不得静默加严）**：**8 条 redirect，一条不多**，且**没有一条被放宽或收紧**——它们恰好就是 §4 表中标 `redirect` 的那 8 行，逐组如下（每条都写成 `旧 → 新`，便于机械比对）：
+> **redirect 净效果（供 Task 5 逐条照做，不得静默加严）**：**7 条 redirect，一条不多**，且**没有一条被放宽或收紧**——它们恰好就是 §4 表中标 `redirect` 的那 7 行，逐组如下（每条都写成 `旧 → 新`，便于机械比对）：
 > - **1 条**（市场）：`/market/category` → `/market/industry` —— 处理后仍 **公开（免登录）**（ADR 0008「`/market/**` 维持免登录」）；
 > - **2 条**（个股 / 指数）：`/stock/:symbol` → `/company/:symbol`、`/index/:tsCode` → `/market/index/:tsCode` —— **公开（免登录）** 不变（ADR 0008）；
 > - **2 条**（投研）：`/research` → `/industry`、`/research/:industryKey` → `/industry/:industryKey` —— **`research:read`** 不变，**不得放宽为「登录即可」**；
-> - **3 条**（自选 / 标签）：`/watchlist` → `/me?tab=watchlist`、`/tags` → `/me?tab=tags`、`/tags/:tagName` → `/me?tab=tags&name=:tagName` —— **登录即可**，与现状相同（既有这三条本就带 `RequireAuth`，未登录者同样被引导登录）。
+> - **2 条**（自选 / 标签）：`/tags` → `/me?tab=tags`、`/tags/:tagName` → `/me?tab=tags&name=:tagName` —— **登录即可**，与现状相同（既有这两条本就带 `RequireAuth`，未登录者同样被引导登录）。
 >
-> 合计 **1 + 2 + 2 + 3 = 8**（= §4 表 `redirect` 行数）。
-> **另有 7 条保留**（语义未变，**不是 redirect、不在上面 8 条内**）：spec §S0.2 表原有的 **3 条**——`/market`、`/market/industry/:level1Code`（spec 写作 `/market/industry/:l1`）、`/market/industry/:level1Code/:level2Code`（spec 写作 `/market/industry/:l1/:l2`）——**加上 Ruling 8 补入的 2 条**：`/`（landing）与 `/login`（这两条 spec 表未列，因语义未变而补为「保留（语义未变）」）——**加上 Ruling 30 退回的 2 条**：`/market/hot-sectors/:category`、`/market/concept/:boardCode`（它们今天就有真页面，不 redirect）。
-> 合计 **3 + 2 + 2 = 7**（= §4 表 `保留` 行数 = `15 − 8`）。
+> 合计 **1 + 2 + 2 + 2 = 7**（= §4 表 `redirect` 行数）。
+> **另有 7 条保留**（语义未变，**不是 redirect、不在上面 7 条内**）：spec §S0.2 表原有的 **3 条**——`/market`、`/market/industry/:level1Code`（spec 写作 `/market/industry/:l1`）、`/market/industry/:level1Code/:level2Code`（spec 写作 `/market/industry/:l1/:l2`）——**加上 Ruling 8 补入的 2 条**：`/`（landing）与 `/login`（这两条 spec 表未列，因语义未变而补为「保留（语义未变）」）——**加上 Ruling 30 退回的 2 条**：`/market/hot-sectors/:category`、`/market/concept/:boardCode`（它们今天就有真页面，不 redirect）。
+> 合计 **3 + 2 + 2 = 7**（= §4 表 `保留` 行数 = `14 − 7`）。
 
-### S1.x 新增路由的登记（Ruling 56.1；**共 9 条**）
+### S1.x 新增路由的登记（Ruling 56.1；**共 10 条**）
 
-上面两块（15 条旧路由表 + 「新目标路由的建立归属」）是 **S0.2 冻结**的结果，**不因 Wave 1 新增页面而改**。Wave 1 起新增的**真功能页**（不是 redirect、不是占位）登记在本表，与旧表块**同级**——它们同样受「§4 是唯一登记处」约束：
+上面两块（14 条旧路由表 + 「新目标路由的建立归属」）是 **S0.2 冻结**的结果，**不因 Wave 1 新增页面而改**。Wave 1 起新增的**真功能页**（不是 redirect、不是占位）登记在本表，与旧表块**同级**——它们同样受「§4 是唯一登记处」约束：
 
 | 路由 | 类型 | 鉴权 | 出处与说明 |
 |---|---|---|---|
@@ -251,10 +250,11 @@
 | `/market/regulatory` | page | 公开（免登录） | **2026-10-20** 监管异动雷达（`MarketRegulatoryPage`）：按交易所「连续 3 个交易日收盘价涨跌幅偏离值累计」口径列出今日已达线 / 临近 / 明日触发价 + 近 10 日触发日；消费公开端点 `GET /api/v1/market/regulatory-anomalies`（读时计算、零新表）；之所以独立成页而不塞进 `/market` 的 5 个 Tab：问题不同 + `e2e/marketLayout.spec.ts` 按 5 个 Tab 断言；`/market/**` 维持免登录（ADR 0008） |
 | `/admin/users` | page | `users:manage` | **PR #15** 邀请制开户与管理员控制台（`AdminUsersPage`）。**刻意不进顶栏 `NAV_ROOTS`**——IA §1 的顶栏是 10 个一级导航，且 `check-routes` 机械断言 `NAV_ROOTS.length === 10`（新增第 11 个会转红）；入口放在账户菜单 `UserMenu`，仅 `users:manage` 可见 |
 | `/change-password` | page | 需登录 | **PR #15** 强制首登改密页（`ChangePasswordPage`）。**只要"已登录"、不加权限**：首次登录的用户此时还没有任何业务权限，给它加权限门禁会把必须改密的人挡在门外——而这正是该页存在的意义 |
+| `/watchlist` | page | 登录即可 | 2026-11-18 自选独立工作台页（redirect 升回真页面；/me?tab=watchlist 保留渲染同一面板，Ruling 31） |
 
-> **S1.x 新增路由共 9 条**：`/market/global` · `/market/industry/:level1Code/:level2Code/:level3Code` · `/market/heatmap` · `/market/data-sources` · `/market/sentiment/:metric` · `/market/rankings/:key` · `/market/regulatory` · `/admin/users` · `/change-password`。其中 `/market/heatmap` 是 S1.5 落地时从「占位前置」兑现来的（Task 5 的 §5.2 占位范围已经给它留了位置），S1.3 / S1.4 / S1.6 三条是各自任务新开的真页面，`/market/data-sources` 是 **Phase 1（前端设计整改 §W2.1）** 为「数据版图」新开的独立页，`/market/sentiment/:metric` 是 2026-10-18 情绪指标历史追踪页，`/market/regulatory` 是 2026-10-20 监管异动雷达，后两条是 **PR #15（邀请制开户与管理台）** 带进来的（合并时补登记：主 checkout 那版的路由是手写 `<Route>` JSX，本仓库以 `route-manifest.ts` 为唯一真相，故必须落到本表与清单两处）。
+> **S1.x 新增路由共 10 条**：`/market/global` · `/market/industry/:level1Code/:level2Code/:level3Code` · `/market/heatmap` · `/market/data-sources` · `/market/sentiment/:metric` · `/market/rankings/:key` · `/market/regulatory` · `/admin/users` · `/change-password` · `/watchlist`。其中 `/market/heatmap` 是 S1.5 落地时从「占位前置」兑现来的（Task 5 的 §5.2 占位范围已经给它留了位置），S1.3 / S1.4 / S1.6 三条是各自任务新开的真页面，`/market/data-sources` 是 **Phase 1（前端设计整改 §W2.1）** 为「数据版图」新开的独立页，`/market/sentiment/:metric` 是 2026-10-18 情绪指标历史追踪页，`/market/regulatory` 是 2026-10-20 监管异动雷达，后两条是 **PR #15（邀请制开户与管理台）** 带进来的（合并时补登记：主 checkout 那版的路由是手写 `<Route>` JSX，本仓库以 `route-manifest.ts` 为唯一真相，故必须落到本表与清单两处）。
 >
-> **这 9 条不进上面两块**：它们既不在 15 条旧路由表里（那是 S0.2 的冻结清单），也不在「新目标路由的建立归属」8 行里（那一表的定义是「服务的旧路由的 redirect 目标」，本表各条不服务任何 redirect）。因此**旧表块的净效果算术 `8 = 1+2+2+3` 与 `7 = 3+2+2` 一字不改**——Ruling 56.1 只要求「真路由在契约里可见」，不要求把新页面塞进旧路由的代数式。`frontend/scripts/check-routes.mjs` 对本表做**双向比对**（表 ↔ 清单路径集合 + 声明的条数），不再是只写在 `ALLOWED_EXTRA` 白名单里。
+> **这 10 条不进上面两块**：它们既不在 14 条旧路由表里（那是 S0.2 的冻结清单），也不在「新目标路由的建立归属」8 行里（那一表的定义是「服务的旧路由的 redirect 目标」，本表各条不服务任何 redirect）。因此**旧表块的净效果算术 `7 = 1+2+2+2` 与 `7 = 3+2+2` 随之更新**（2026-11-18 `/watchlist` 升回真页面）——Ruling 56.1 只要求「真路由在契约里可见」，不要求把新页面塞进旧路由的代数式。`frontend/scripts/check-routes.mjs` 对本表做**双向比对**（表 ↔ 清单路径集合 + 声明的条数），不再是只写在 `ALLOWED_EXTRA` 白名单里。
 
 ---
 

@@ -294,13 +294,22 @@ test.describe("P1-1：A股全景第一行三面板（并排 / 堆叠 / 各自口
  * 无法与"选择器写错、尺子恒真"区分开（本文件此前有过 `.sw-grid` 假绿前科）。
  * ─────────────────────────────────────────────────────────────────────────────
  */
-const SECTION_IDS = ["overview", "panorama", "moneyflow", "dataface", "sentiment"] as const;
+// 顺序 = `pages/market/index.tsx` 的 NAV 顺序（导航与正文同一份列表，漂移即红）
+const SECTION_IDS = [
+  "overview",
+  "panorama",
+  "moneyflow",
+  "lifecycle",
+  "sentiment",
+  "dataface",
+] as const;
 const SECTION_LABELS: Record<(typeof SECTION_IDS)[number], string> = {
   overview: "指数总览",
   panorama: "A股全景",
   moneyflow: "资金流向",
-  dataface: "数据面",
+  lifecycle: "热度追踪",
   sentiment: "短线情绪",
+  dataface: "数据面",
 };
 const MONEYFLOW_SECTION = '[data-testid="market-section-moneyflow"]';
 /** 板块主力资金流卡（按**卡头标题**收窄；`filter({ has })` 里用 `:scope >` 限定直属卡头，
@@ -311,62 +320,96 @@ function sectorMoneyflowCard(page: import("@playwright/test").Page): import("@pl
     .filter({ has: page.locator(":scope > .ant-card-head", { hasText: "板块主力资金流" }) });
 }
 
-/** 第一行三块面板的 `getBoundingClientRect().bottom`（视口坐标即可：三块在同一行，同一坐标系）。 */
+/**
+ * 第一行三块面板的 `bottom`，换算到**滚动无关的内容坐标**：`rect.bottom + window.scrollY +
+ * Content.scrollTop`。app-shell（2026-11-18）起滚动发生在 `.ant-layout-content` 内部（body
+ * 恒不滚，`window.scrollY` 恒 0）；此前 Playwright 点击视口外的折叠开关会自动滚动该容器，
+ * 纯视口坐标会在两次测量间整体位移（实测 977→938 的假"变矮"）。两个偏移取和后，无论
+ * 哪一层在滚、滚到哪，同一卡片的坐标恒定，"展开必须变高"的断言语义不变。
+ */
 async function rowBottoms(page: import("@playwright/test").Page): Promise<number[]> {
   return page.evaluate(
     (titles: string[]) => {
       const scope = document.querySelector('[data-testid="market-section-panorama"]');
       if (!scope) return titles.map(() => -1);
+      const content = document.querySelector(".ant-layout-content");
+      const offset = window.scrollY + (content ? content.scrollTop : 0);
       return titles.map((title) => {
         const card = Array.from(scope.querySelectorAll(".ant-card")).find((el) =>
           (el.querySelector(".ant-card-head-title")?.textContent ?? "").includes(title)
         );
-        return card ? Math.round(card.getBoundingClientRect().bottom + window.scrollY) : -1;
+        return card ? Math.round(card.getBoundingClientRect().bottom + offset) : -1;
       });
     },
     [...PANORAMA_PANEL_TITLES]
   );
 }
 
-test.describe("P1-1 第二轮：分区堆叠 / 去重 / 高度平衡", () => {
-  test("五个分区同屏堆叠（都在 DOM 且可见，纵向顺序 = 导航顺序）", async ({ page }) => {
+test.describe("P1-1 第二轮：分区隔离 / 去重 / 高度平衡", () => {
+  /**
+   * **2026-11-12 工作台化（契约变更，非放宽）**：
+   * 旧契约是"六个分区同页堆叠、`?tab=` 只做锚点滚动"，实测整页 10,756px ≈ 12 屏、42 张卡
+   * 同时挂载、每个 tab 首屏并发约 20 个请求。新契约是"左轨导航 + **只挂载当前分区**"。
+   *
+   * 于是本用例从"数 5 个分区都可见"改成"**任何时刻只存在 1 个分区**、切 tab 换它、
+   * 导航标签顺序 == 分区顺序"。断言强度没降：旧形态若回来（多个分区同时挂载）会立刻红。
+   */
+  test("同一时刻只挂载当前分区，切 tab 换分区，导航顺序 = 分区顺序", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/market?tab=panorama", { waitUntil: "domcontentloaded" });
+
+    // 导航标签顺序 == SECTION_IDS 顺序（同一份 NAV 渲染两处，漂移必须被抓到）
+    await page.goto("/market", { waitUntil: "domcontentloaded" });
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
-    await expect(page.locator(".sw-grid").first()).toBeVisible(); // 等到分区真的把数据渲染完
+    const labels = await page
+      .locator('[data-testid="market-tabs"] > .ant-tabs-nav .ant-tabs-tab')
+      .allInnerTexts();
+    expect(labels.map((t) => t.trim())).toEqual(SECTION_IDS.map((key) => SECTION_LABELS[key]));
 
-    const sections = page.locator("section.market-section");
-    await expect(sections, "分区数量 ≠ 5（内容被藏回页级 Tab 的面板里了？）").toHaveCount(
-      SECTION_IDS.length
-    );
-
-    const ys: number[] = [];
-    for (const key of SECTION_IDS) {
-      const section = page.locator(`[data-testid="market-section-${key}"]`);
-      // 必须 `toBeVisible` 而不是"在 DOM 里"：页级 Tab 的老形态正是"在 DOM 但 display:none"
-      await expect(section, `分区「${SECTION_LABELS[key]}」不可见（堆叠布局没生效）`).toBeVisible();
-      const box = await section.boundingBox();
-      expect(box, `分区「${SECTION_LABELS[key]}」没有 boundingBox`).not.toBeNull();
-      ys.push(Math.round(box!.y));
-    }
-    for (let i = 1; i < ys.length; i += 1) {
+    // 逐个分区：只有它存在（数量 = 1），且就是它自己
+    for (const [i, key] of SECTION_IDS.entries()) {
+      await page.goto(`/market?tab=${key}`, { waitUntil: "domcontentloaded" });
+      await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+      const sections = page.locator("section.market-section");
+      await expect(
+        sections,
+        `分区「${SECTION_LABELS[key]}」下同时挂载了 ${await sections.count()} 个分区（工作台化后只允许 1 个）`
+      ).toHaveCount(1);
+      await expect(page.locator(`[data-testid="market-section-${key}"]`)).toBeVisible();
+      // 切换不能靠滚动定位：`?tab=` 是过滤器，切换后必须回到顶部（不是滚到 3000px 外）。
+      // app-shell 后 `window.scrollY` 恒 0，只量它等于空转——必须量 `Content.scrollTop`，
+      // 且先真的滚下去（before > 200）证明这一步不是恒真。
+      const content = page.locator(".ant-layout-content");
+      const before = await content.evaluate((el) => {
+        el.scrollTop = 1200;
+        return el.scrollTop;
+      });
+      expect(before, "内容区不可滚动，无法验证切 tab 回顶").toBeGreaterThan(200);
+      const nextKey = SECTION_IDS[(i + 1) % SECTION_IDS.length];
+      await page
+        .locator('[data-testid="market-tabs"] .ant-tabs-tab', {
+          hasText: SECTION_LABELS[nextKey],
+        })
+        .click();
+      await expect(page.locator(`[data-testid="market-section-${nextKey}"]`)).toBeVisible();
+      const after = await content.evaluate((el) => el.scrollTop);
       expect(
-        ys[i],
-        `分区纵向顺序不对（应 指数总览→A股全景→资金流向→数据面→短线情绪）：y=[${ys.join(", ")}]`
-      ).toBeGreaterThan(ys[i - 1]);
+        after,
+        `切到「${SECTION_LABELS[nextKey]}」后内容区没有回到顶部（scrollTop=${after}）`
+      ).toBeLessThan(200);
     }
 
-    // 正对照：克隆一个分区塞回页面 → 同一个 locator 必须读到 6（证明计数不是写死的 5）
-    await sections.first().evaluate((node) => node.parentElement?.appendChild(node.cloneNode(true)));
-    await expect(
-      sections,
-      "正对照失败：克隆分区后计数没变 —— 计数断言是空转的"
-    ).toHaveCount(SECTION_IDS.length + 1);
+    // 正对照：克隆当前分区 → 计数必须变 2（证明上面对 "1" 的断言不是空转）
+    await page.locator("section.market-section").first().evaluate((node) =>
+      node.parentElement?.appendChild(node.cloneNode(true))
+    );
+    await expect(page.locator("section.market-section")).toHaveCount(2);
   });
 
-  test("板块主力资金流全页恰好 1 张，且落在 A股全景分区（去重）", async ({ page }) => {
+test("板块主力资金流只属于 A股全景分区（去重；切走后不残留）", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/market?tab=moneyflow", { waitUntil: "domcontentloaded" });
+
+    // ① A股全景分区：该卡恰好 1 张，且就在这个分区里
+    await page.goto("/market?tab=panorama", { waitUntil: "domcontentloaded" });
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
     await expect(page.locator(`${PANORAMA_SECTION} .sw-grid`).first()).toBeVisible();
 
@@ -376,7 +419,7 @@ test.describe("P1-1 第二轮：分区堆叠 / 去重 / 高度平衡", () => {
     });
     await expect(
       inPage,
-      "「板块主力资金流」在全页出现多于 1 张 —— 两个分区各渲染一张的重复又回来了"
+      "「板块主力资金流」在当前分区出现多于 1 张 —— 同能力重复渲染又回来了"
     ).toHaveCount(1);
     await expect(
       page.locator(`${PANORAMA_SECTION} .ant-card`).filter({
@@ -384,14 +427,8 @@ test.describe("P1-1 第二轮：分区堆叠 / 去重 / 高度平衡", () => {
       }),
       "该卡不在 A股全景分区（它的题目是「广度 · 结构 · 资金」的 ③ 号面板）"
     ).toHaveCount(1);
-    await expect(
-      page.locator(`${MONEYFLOW_SECTION} .ant-card`).filter({
-        has: page.locator(":scope > .ant-card-head", { hasText: "板块主力资金流" }),
-      }),
-      "资金流向分区里又出现了板块主力资金流（该分区只留大盘资金流 + 北向资金）"
-    ).toHaveCount(0);
 
-    // 正对照：把一个克隆体塞回全页作用域 → 同一个 locator 必须读到 2 张
+    // 正对照：克隆一块 → 同一个 locator 必须读到 2（必须在切走之前做：切走后卡不在 DOM 里）
     await sectorMoneyflowCard(page)
       .first()
       .evaluate((node) => node.parentElement?.appendChild(node.cloneNode(true)));
@@ -399,6 +436,17 @@ test.describe("P1-1 第二轮：分区堆叠 / 去重 / 高度平衡", () => {
       inPage,
       "正对照失败：克隆一块后计数没变 —— 计数断言是空转的"
     ).toHaveCount(2);
+
+    // ② 切到资金流向：该卡**不残留**（工作台化后未挂载的分区连 DOM 都没有）
+    await page.getByRole("tab", { name: "资金流向" }).click();
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+    await expect(
+      page.locator(".ant-card").filter({
+        has: page.locator(":scope > .ant-card-head", { hasText: "板块主力资金流" }),
+      }),
+      "资金流向分区里出现了板块主力资金流（该分区只留大盘资金流 + 北向资金）"
+    ).toHaveCount(0);
+    await expect(page.locator(`${PANORAMA_SECTION}`)).toHaveCount(0);
   });
 
   test("1440 下第一行三块面板底边齐平（bottom 极差 ≤ 80px）", async ({ page }) => {

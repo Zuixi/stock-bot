@@ -244,13 +244,13 @@ export default function MarketHotSectorsPage() {
       <Breadcrumb
         items={[
           { title: <a onClick={() => navigate("/market")}>市场</a> },
-          { title: "A股热门板块" },
+          { title: "板块中心" },
           { title: getHotBoardCategoryLabel(activeCategory) },
         ]}
       />
 
       <Card
-        title="A股热门板块"
+        title="板块中心"
         size="small"
         extra={<Typography.Text type="secondary">点击行可查看该板块成分股</Typography.Text>}
       >

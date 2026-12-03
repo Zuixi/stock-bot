@@ -25,6 +25,7 @@ from app.api.v1 import (
     financials,
     industries,
     journal,
+    lifecycle,
     market,
     market_data,
     market_regime,
@@ -67,6 +68,10 @@ router.include_router(market.router, prefix="/market", tags=["market"])
 
 # Market-data face: /api/v1/market/global-indices（后续 moneyflow/龙虎榜等面片追加至此）
 router.include_router(market_data.router, prefix="/market", tags=["market-data"])
+
+# 涨停/跌停生命周期（episode）读面：/api/v1/market/limit-up/{lifecycle,movers,premium-stats}
+# 公开读、读时计算；router 自带 `prefix="/market/limit-up"`（不要再套前缀）。
+router.include_router(lifecycle.router, tags=["market-data"])
 
 # 市场状态机（spec §S10）：/api/v1/market/regime —— 离线产物投影，登录即可
 router.include_router(market_regime.router, prefix="/market", tags=["market"])

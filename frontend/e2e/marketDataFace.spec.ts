@@ -46,8 +46,9 @@ test.describe("市场数据面", () => {
 
   test("板块资金流：行业/概念切换", async ({ page }) => {
     await page.goto("/market");
-    // Stage C：资金流卡移入「资金流向」分类 Tab
-    await page.getByRole("tab", { name: "资金流向" }).click();
+    // 「板块主力资金流」卡住在「A股全景」分区（去重后全页仅此一张，见 marketLayout 的同名用例）；
+    // 2026-11-12 工作台化后 `?tab=` 是真过滤，切错分区就根本不会挂载这张卡。
+    await page.getByRole("tab", { name: "A股全景" }).click();
     const card = page.locator(".ant-card").filter({ hasText: "板块主力资金流" });
     await expect15s(card).toBeVisible();
     await card.locator(".ant-segmented-item").filter({ hasText: "概念" }).click();
@@ -188,7 +189,8 @@ test.describe("市场卡片口径标注", () => {
 
     await page.goto("/market");
     await page.getByRole("tab", { name: "A股全景" }).click();
-    // 四张按日聚合卡（A股全景三张 + 板块主力资金流那张）
+    // 四张按日聚合卡（A股全景三张 + 板块主力资金流那张）——工作台化后它们同在一个分区里，
+    // `:visible` 过滤器因此不再是"绕过隐藏面板"，只是把断言钉在用户真能看到的那张上。
     //
     // ⚠️ `:visible` 的来历（P1-1 第二轮后**语义已变，但过滤器仍然保留**）：
     // 第一刀时「板块主力资金流」在 A股全景与资金流向两个 Tab 各有一张（刻意重复），
@@ -203,7 +205,7 @@ test.describe("市场卡片口径标注", () => {
       await expect15s(card.getByText(/数据截至/).first()).toBeVisible();
       await expect15s(card.getByText(/收盘|未完整|按最近完整日/).first()).toBeVisible();
     }
-    await page.getByRole("tab", { name: "资金流向" }).click();
+    // 「板块主力资金流」就在当前分区（A股全景），不需要再切 Tab —— 切到资金流向反而会把它卸载。
     const moneyflow = page.locator(".ant-card:visible").filter({ hasText: "板块主力资金流" });
     await expect15s(moneyflow.getByText(/数据截至/).first()).toBeVisible();
     // 快照陈旧度：`stale_days > 0` 才显示「N 天前」徽标，`= 0`（当日快照已写入）**按设计不加**

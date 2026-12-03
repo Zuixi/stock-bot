@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.daily_basic import DailyBasicIndicator
 from app.models.market_data import (
     MarketLimitUpStockDaily,
     MarketSentimentDaily,
@@ -359,15 +360,22 @@ async def list_limit_up_stock_facts_in_range(
 ) -> list[dict[str, Any]]:
     """`[start, end]` 闭区间内的个股涨停事实（逐日 × 逐股，**升序**）。
 
-    读面专用的**窄投影**：只回多日矩阵需要的 7 列，不整行 materialize（261 天全量约
-    4.4 万行，读面窗口最多 60 天）。
+    读面专用的**窄投影**：只回矩阵/生命周期需要的列，不整行 materialize（261 天全量约
+    4.4 万行，读面窗口最多 90 天）。
+
+    **封板质量三列**（`seal_time` / `seal_fund` / `break_count`）是东财 EOD 增强的 A 类
+    数据：实时行有值、回补行恒 NULL。NULL 表示"上游没给"，**不是**"没封住/没炸过"，
+    消费方不得用 0 代替。
+
+    `circ_mv`（流通市值，单位**万元**）来自 `daily_basic_indicators` 左连接，供"封单/流通
+    市值比"计算；缺行 → NULL（同样不得填 0）。
 
     `name` 用 `COALESCE(stocks.name, symbol)` 且 `stocks` 走 **LEFT** JOIN：事实表是
     唯一真源（`stocks` 缺行只丢名字、不丢事实行）；`trade_date` 升序 + `symbol` 升序
     让服务层聚合有确定性输入。
 
-    索引：现有 `uq_limit_up_stock_daily_date_stock` 已服务 `trade_date` 范围扫描，实测
-    20 日窗口 2,776 行 / ~9ms（Hash Join + Sort）；不加新索引。
+    索引：现有 `uq_limit_up_stock_daily_date_stock` 已服务 `trade_date` 范围扫描；实测
+    20 日 2,776 行 / ~9ms、90 日 14,039 行 / ~81ms。不加新索引。
     """
     if start > end:
         return []
@@ -380,8 +388,17 @@ async def list_limit_up_stock_facts_in_range(
             MarketLimitUpStockDaily.is_zb,
             MarketLimitUpStockDaily.prev_is_lu,
             MarketLimitUpStockDaily.streak,
+            MarketLimitUpStockDaily.seal_time,
+            MarketLimitUpStockDaily.seal_fund,
+            MarketLimitUpStockDaily.break_count,
+            DailyBasicIndicator.circ_mv,
         )
         .outerjoin(Stock, Stock.id == MarketLimitUpStockDaily.stock_id)
+        .outerjoin(
+            DailyBasicIndicator,
+            (DailyBasicIndicator.stock_id == MarketLimitUpStockDaily.stock_id)
+            & (DailyBasicIndicator.trade_date == MarketLimitUpStockDaily.trade_date),
+        )
         .where(
             MarketLimitUpStockDaily.trade_date >= start,
             MarketLimitUpStockDaily.trade_date <= end,
@@ -389,6 +406,72 @@ async def list_limit_up_stock_facts_in_range(
         .order_by(MarketLimitUpStockDaily.trade_date, MarketLimitUpStockDaily.symbol)
     )
     rows = (await db.execute(stmt)).mappings().all()
+    return [dict(r) for r in rows]
+
+
+async def list_limit_up_fact_outcomes(db: AsyncSession, dates: list[date]) -> list[dict[str, Any]]:
+    """前瞻概率样本：`dates` 内每个**收盘涨停**事实行 + 其**下一个交易日**的行情与涨停标记。
+
+    `dates` 必须是**升序的真实交易日**（调用方用 `list_recent_trade_dates` 取，来源是
+    `daily_quotes` 里实际存在的日期）："次日"= 列表里的下一项，不由 SQL 猜日历，也不
+    重扫行情表去 DISTINCT（实测 120 天 DISTINCT 扫描 660k 行 → 773ms；传入日期对后
+    ~90ms）。列表最后一天没有次日，自然不进样本。
+
+    只回**可计算样本**：当日收盘（`q0.close`）与次日开盘（`q1.open`）都存在。涨停当天或
+    次日停牌的行被排除，不填 0（无法观测 ≠ 0% 溢价）。
+
+    `next_is_lu` 是次日事实行的 `is_lu`。**SQL NULL 有两种含义**：次日整日未入库，或该股
+    次日没有涨停（事实表只含涨停股）。仓储层不区分，由服务层结合
+    `limit_up_stock_daily_missing_dates` 归一化：整日缺 → `None`（不可观测）；
+    整日已入库 → `False`。价格用 `adj_factor` 复权（缺失按 1 处理），避免除权日的虚假溢价。
+
+    性能：120 日 ≈ 9.7k 样本 / ~460ms（成本全在 `daily_quotes` 分区表两次探测上，
+    `daily_basic_indicators` 与本查询无关，已从投影里去掉）。这是**统计面板**读，调用方
+    （`premium_stats_service`）按 `(days, end)` 走 Redis 600s 缓存，不进热路径。
+    """
+    pairs = [(dates[i], dates[i + 1]) for i in range(len(dates) - 1)]
+    if not pairs:
+        return []
+    sql = text(
+        """
+        WITH nd AS (
+            SELECT * FROM unnest(CAST(:pairs_from AS date[]), CAST(:pairs_to AS date[]))
+                   AS t(trade_date, next_date)
+        )
+        SELECT f.trade_date,
+               f.symbol,
+               f.streak,
+               f.seal_time,
+               nd.next_date,
+               q0.close * coalesce(q0.adj_factor, 1) AS close_d,
+               q1.open  * coalesce(q1.adj_factor, 1) AS next_open,
+               q1.close * coalesce(q1.adj_factor, 1) AS next_close,
+               nf.is_lu AS next_is_lu
+        FROM nd
+        JOIN market_limit_up_stock_daily f
+          ON f.trade_date = nd.trade_date AND f.is_lu
+        JOIN daily_quotes q0
+          ON q0.stock_id = f.stock_id AND q0.trade_date = f.trade_date
+        JOIN daily_quotes q1
+          ON q1.stock_id = f.stock_id AND q1.trade_date = nd.next_date
+        LEFT JOIN market_limit_up_stock_daily nf
+          ON nf.stock_id = f.stock_id AND nf.trade_date = nd.next_date
+        ORDER BY f.trade_date, f.symbol
+        """
+    )
+    rows = (
+        (
+            await db.execute(
+                sql,
+                {
+                    "pairs_from": [p[0] for p in pairs],
+                    "pairs_to": [p[1] for p in pairs],
+                },
+            )
+        )
+        .mappings()
+        .all()
+    )
     return [dict(r) for r in rows]
 
 
