@@ -86,33 +86,25 @@ function trackMarketRequests(page: Page): Map<string, number> {
   return counts;
 }
 
-/**
- * 挂载「指数总览」分区（工作台化后：`?tab=` 真过滤，未挂载的分区**不发任何请求**）。
- *
- * 2026-11-12 起 `/market` 是左轨 + 单分区：切 tab 会卸载上一分区 → 它的轮询随之停止。
- * 因此"两组卡都在轮询"这种断言不再成立，必须**按分区分别计时**（见下面两个用例）。
- */
-async function mountOverview(page: Page) {
+/** 进 /market 并让两组卡都挂载、首批请求都落地（避免把首次请求算进轮询增量）。 */
+async function mountBothCardGroups(page: Page) {
+  // P1-1 第二轮：分区**堆叠** ⇒「A股涨跌分布」的 `distribution` 请求在首屏（`goto` 阶段）
+  // 就发起，不再等用户点「A股全景」。故**先注册等待、再导航**——反过来注册会去等一次
+  // 永远不会再来的请求（本页 A 股卡休市不轮询）→ 假红超时。等待的对象没变，只是时机变了。
+  const distributionLanded = page.waitForResponse((r) => r.url().includes("/api/v1/market/distribution"));
   await page.goto("/market");
-  await expect15s(page.getByRole("tab", { name: "指数总览" })).toBeVisible();
+  await expect15s(page.getByRole("tab", { name: "海外市场" })).toBeVisible();
   // 用卡头标题定位，避免撞上卡体内同名的文本节点（strict mode 会双命中）
-  await expect15s(
-    page.locator(".ant-card-head-title").filter({ hasText: "全球指数" }).first()
-  ).toBeVisible();
-}
+  await expect15s(page.locator(".ant-card-head-title").filter({ hasText: "海外市场" }).first()).toBeVisible();
+  await distributionLanded;
 
-/** 切到「A股全景」并等 `distribution` 首批落地（先注册等待再点击：切换会立刻发请求）。 */
-async function mountPanorama(page: Page) {
-  const landed = page.waitForResponse((r) => r.url().includes("/api/v1/market/distribution"));
-  await page.getByRole("tab", { name: "A股全景" }).click();
+  await page.getByRole("tab", { name: "A股市场" }).click();
   await expect15s(page.locator(".ant-card").filter({ hasText: "A股涨跌分布" })).toBeVisible();
-  await landed;
 }
 
-/** 只挂载指数总览 Tab 的两张指数卡（不点 A股全景，避免隐藏面板干扰逐卡读取）。 */
 async function mountIndexCards(page: Page) {
   await page.goto("/market");
-  await expect15s(page.getByRole("tab", { name: "指数总览" })).toBeVisible();
+  await expect15s(page.getByRole("tab", { name: "海外市场" })).toBeVisible();
   await expect15s(boardCard(page)).toBeVisible();
   await expect15s(coreIndexCard(page)).toBeVisible();
 }
@@ -124,8 +116,8 @@ function cardByTitle(page: Page, title: string): Locator {
     .filter({ has: page.locator(".ant-card-head-title", { hasText: title }) })
     .first();
 }
-const boardCard = (page: Page) => cardByTitle(page, "全球指数");
-const coreIndexCard = (page: Page) => cardByTitle(page, "A股核心指数");
+const boardCard = (page: Page) => cardByTitle(page, "海外市场");
+const coreIndexCard = (page: Page) => cardByTitle(page, "主要指数");
 
 /**
  * 把每张指数卡渲染到的 mock 序号读出来（app 把序号拼在指数名后 → `上证指数#7`）。
@@ -173,7 +165,7 @@ test.describe("市场卡片轮询节奏", () => {
 
     await page.clock.install({ time: CLOSED_SATURDAY_22H });
     const counts = trackMarketRequests(page);
-    await mountOverview(page);
+    await mountBothCardGroups(page);
 
     const indexBefore = counts.get("global-indices") ?? 0;
     const distBefore = counts.get("distribution") ?? 0;
@@ -191,8 +183,7 @@ test.describe("市场卡片轮询节奏", () => {
     console.log(`[轮询取证·休市] indexPolls=${indexPolls} distPolls=${distPolls} sectorsPolls=${sectorsPolls}`);
     expect(indexPolls).toBeGreaterThanOrEqual(2);
     expect(indexPolls).toBeLessThanOrEqual(4); // 300s 量级，不是 30s/60s
-    // A 股卡在「A股全景」分区里：本用例从未切过去 → 整个会话里它一次请求都不该发
-    // （工作台化后这是**更强**的断言：旧形态下它们会随首屏一起挂载）。
+    // A 股按日卡：status=closed → refetchInterval=false，一次都不再打
     expect(distPolls).toBe(0);
     expect(sectorsPolls).toBe(0);
   });
@@ -203,25 +194,24 @@ test.describe("市场卡片轮询节奏", () => {
 
     await page.clock.install({ time: OPEN_THURSDAY_10H });
     const counts = trackMarketRequests(page);
+    await mountBothCardGroups(page);
 
-    // ① 指数总览分区：A股核心指数按 A 股时段节奏（30s）刷新
-    await mountOverview(page);
     const indexBefore = counts.get("global-indices") ?? 0;
-    await advanceInChunks(page, CHUNKS, CHUNK_MS);
-    await realSleep(400);
-    const indexPolls = (counts.get("global-indices") ?? 0) - indexBefore;
-
-    // ② 切到 A股全景分区：`distribution` 跟着 30s 节奏跑（切换会卸载①，故必须分开计时）
-    await mountPanorama(page);
     const distBefore = counts.get("distribution") ?? 0;
+    expect(distBefore).toBeGreaterThan(0);
+
     await advanceInChunks(page, CHUNKS, CHUNK_MS);
     await realSleep(400);
-    const distPolls = (counts.get("distribution") ?? 0) - distBefore;
 
+    // A 股卡跟着 30s 节奏跑（930s ≈ 31 次；阈值给 in-flight dedupe / 慢响应留余量）
+    const distPolls = counts.get("distribution")! - distBefore;
+    const indexPolls = counts.get("global-indices")! - indexBefore;
     console.log(`[轮询取证·开市] indexPolls=${indexPolls} distPolls=${distPolls}`);
+    expect(distPolls).toBeGreaterThanOrEqual(15);
+    // A股核心指数卡回到 A 股时段节奏 → 该端点在盘中同样每 30s 被打（≈31 次）。
+    // 若它被改回 `"global-index"`（fix round 1 的回归）这里只会有 2~4 次。
     expect(indexPolls).toBeGreaterThanOrEqual(15);
     expect(indexPolls).toBeLessThanOrEqual(45); // 上界防跑飞：不是「越快越好」
-    expect(distPolls).toBeGreaterThanOrEqual(15);
   });
 
   test("开市 155s：A股核心指数卡已取到新数据，全球指数卡未到 300s 一次都没刷", async ({ page }) => {

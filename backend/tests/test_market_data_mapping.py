@@ -9,7 +9,7 @@ from app.services import market_data_service as mds
 
 
 def test_global_indices_registry_shape():
-    assert len(mds.GLOBAL_INDICES) == 19
+    assert len(mds.GLOBAL_INDICES) == 21
     asia = [g for g in mds.GLOBAL_INDICES if g["region"] == "asia"]
     americas = [g for g in mds.GLOBAL_INDICES if g["region"] == "americas"]
     assert [g["ts_code"] for g in asia] == [
@@ -21,6 +21,8 @@ def test_global_indices_registry_shape():
         "000688.SH",
         "000016.SH",
         "899050.BJ",
+        "000680.SH",
+        "000852.SH",
         "HSI",
         "HKTECH",  # 恒生科技指数（TuShare index_global 的代码是 HKTECH，不是 HSTECH）
         "N225",
@@ -52,6 +54,8 @@ def test_global_indices_registry_shape():
         "1.000688",
         "1.000016",
         "0.899050",
+        "1.000680",
+        "1.000852",
     }
 
 
@@ -364,7 +368,7 @@ async def test_get_global_index_cards_merges_realtime_and_spark(monkeypatch):
 
     cards = await mds.get_global_index_cards(cache=_FakeCache())
     by_code = {c["ts_code"]: c for c in cards}
-    assert len(cards) == 19
+    assert len(cards) == 21
     assert by_code["N225"]["price"] == 64214.48 and by_code["N225"]["price_source"] == "realtime"
     assert len(by_code["N225"]["spark"]) == 30  # 35 行裁到 30
     # KS11 实时缺失 → 用日线最后一根 close 兜底（pre_close 为 NULL，逐 close 差值算涨跌）

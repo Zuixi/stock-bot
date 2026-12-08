@@ -1,3 +1,12 @@
+## 2026-12-08 - feat(market): `/market` 重构为宏观到微观信息流（首版实现）
+
+- **信息流与去噪**：将 `/market`（[index.tsx](../frontend/src/pages/market/index.tsx)、[sections.tsx](../frontend/src/pages/market/sections.tsx)）重构为 **海外市场 → 大宗商品 → 外汇市场 → A股市场 → 数据面 → 短线情绪 → 热度追踪** 分区，兼容 `?tab=overview|panorama|moneyflow|lifecycle` 参数，去除冗余层级编号与目录式提示条。
+- **后端能力补齐**：[market_data_service.py](../backend/app/services/market_data_service.py) 的 `GLOBAL_INDICES` 新增科创综指 `000680.SH` 与中证1000 `000852.SH`；新增 [macro_market_service.py](../backend/app/services/macro_market_service.py) 提供 `/api/v1/market/commodities`（6 大类 33 品种，含核心 14 与投资者扩展）与 `/api/v1/market/fx-rates`（USD/CNH、DXY、USD/CNY、CFETS、US10Y）；[northbound_holding_service.py](../backend/app/services/northbound_holding_service.py) 新增 `/api/v1/market/northbound-holdings` 季度陆股通持仓读面。
+- **前端组件升级**：`GlobalMarketBoard` 改为「美国/香港/其他市场」三组同屏直出；`CoreIndexCards` 扩为 9 大宽基；新增 `CommodityBoard`、`FxRatesBoard`、`MarketHeatmapCard`（支持个股+板块 Treemap 与纯行业互切）与 `HksccHoldingsCard`；同步更新 `/market` E2E 契约用例。
+
+## 2026-12-08 - docs(plan): 新增 `/market` 宏观到微观信息流重构草案计划
+
+- 新增 [plans/2026-12-08-market-macro-to-micro-ia.md](../plans/2026-12-08-market-macro-to-micro-ia.md)（`status: draft`）并登记至 [plans/index.md](../plans/index.md)：明确海外市场三组直出、大宗商品（核心 12 品种 + 投资者扩展版如黑色成材/化工/白银/农产品养殖链）、外汇与美 10Y 国债及 A 股市场（9 大宽基、个股+板块热力图、外资画像）改造路线，并去除冗余层级与目录式文字标注。
 ## 2026-12-08 - feat(landing): 首页方案 A 重构为现代行情与投研门户
 
 - **定位收口**：移除拼接在行情台之后的营销冗余区（`ValueProps` / 静态 `ProductShowcase` / 进度条 `AccountPerks`），整页从 7+ 屏压缩为 2.5 屏高密度现代金融门户，且首屏不含猪智投专题块。

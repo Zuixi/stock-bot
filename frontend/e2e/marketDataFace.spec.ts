@@ -19,19 +19,18 @@ import {
 const expect15s = expect.configure({ timeout: 15_000 });
 
 test.describe("市场数据面", () => {
-  test("全球市场：亚洲/美洲 Tab 与指数卡", async ({ page }) => {
+  test("全球市场：美股 / 港股 / 其他市场三组直出", async ({ page }) => {
     const resp = await page.request.get("/api/v1/market/global-indices");
     test.skip(!resp.ok(), "global-indices 端点不可用，跳过");
     const indices = await resp.json();
     test.skip(!Array.isArray(indices) || indices.length === 0, "全球指数数据为空，跳过");
 
     await page.goto("/market");
-    await expect15s(page.getByRole("tab", { name: "亚洲" })).toBeVisible();
+    await expect15s(page.getByText("美国市场")).toBeVisible();
+    await expect15s(page.getByText("香港市场")).toBeVisible();
+    await expect15s(page.getByText("其他市场")).toBeVisible();
     await expect15s(page.getByText("日经225")).toBeVisible();
-    await page.getByRole("tab", { name: "美洲" }).click();
     await expect15s(page.getByText("道琼斯")).toBeVisible();
-    // antd Tabs 已激活的 pane 保持挂载（隐藏不卸载），断"不可见"而非"不在 DOM"
-    await expect15s(page.getByText("日经225")).toBeHidden();
   });
 
   test("全球指数详情页", async ({ page }) => {
@@ -46,9 +45,7 @@ test.describe("市场数据面", () => {
 
   test("板块资金流：行业/概念切换", async ({ page }) => {
     await page.goto("/market");
-    // 「板块主力资金流」卡住在「A股全景」分区（去重后全页仅此一张，见 marketLayout 的同名用例）；
-    // 2026-11-12 工作台化后 `?tab=` 是真过滤，切错分区就根本不会挂载这张卡。
-    await page.getByRole("tab", { name: "A股全景" }).click();
+    await page.getByRole("tab", { name: "A股市场" }).click();
     const card = page.locator(".ant-card").filter({ hasText: "板块主力资金流" });
     await expect15s(card).toBeVisible();
     await card.locator(".ant-segmented-item").filter({ hasText: "概念" }).click();
@@ -188,9 +185,8 @@ test.describe("市场卡片口径标注", () => {
     test.skip(!body?.as_of, "库内无行情（as_of 为空），跳过");
 
     await page.goto("/market");
-    await page.getByRole("tab", { name: "A股全景" }).click();
-    // 四张按日聚合卡（A股全景三张 + 板块主力资金流那张）——工作台化后它们同在一个分区里，
-    // `:visible` 过滤器因此不再是"绕过隐藏面板"，只是把断言钉在用户真能看到的那张上。
+    await page.getByRole("tab", { name: "A股市场" }).click();
+    // 四张按日聚合卡（A股全景三张 + 板块主力资金流那张）
     //
     // ⚠️ `:visible` 的来历（P1-1 第二轮后**语义已变，但过滤器仍然保留**）：
     // 第一刀时「板块主力资金流」在 A股全景与资金流向两个 Tab 各有一张（刻意重复），
@@ -200,12 +196,12 @@ test.describe("市场卡片口径标注", () => {
     // 双命中问题。`:visible` **不是**放宽断言、也不删：它把断言钉在"用户真能看到的那张"上
     // （比 `.first()` 更贴近本用例的原意），且仍然能抓住"卡在别处、当前屏根本没有"。
     // 末尾那次「切到资金流向」保留：它是用户路径的一部分，且验证了堆叠后该卡**依然可见**。
-    for (const title of ["A股涨跌分布", "板块热力图", "A股热门板块"]) {
+    for (const title of ["A股涨跌分布", "热力图", "A股热门板块"]) {
       const card = page.locator(".ant-card:visible").filter({ hasText: title });
       await expect15s(card.getByText(/数据截至/).first()).toBeVisible();
       await expect15s(card.getByText(/收盘|未完整|按最近完整日/).first()).toBeVisible();
     }
-    // 「板块主力资金流」就在当前分区（A股全景），不需要再切 Tab —— 切到资金流向反而会把它卸载。
+    await page.getByRole("tab", { name: "A股市场" }).click();
     const moneyflow = page.locator(".ant-card:visible").filter({ hasText: "板块主力资金流" });
     await expect15s(moneyflow.getByText(/数据截至/).first()).toBeVisible();
     // 快照陈旧度：`stale_days > 0` 才显示「N 天前」徽标，`= 0`（当日快照已写入）**按设计不加**
@@ -220,7 +216,7 @@ test.describe("市场卡片口径标注", () => {
 
   test("纯实时卡不谎报日级口径", async ({ page }) => {
     await page.goto("/market");
-    const coreIndex = page.locator(".ant-card").filter({ hasText: "A股核心指数" });
+    const coreIndex = page.locator(".ant-card").filter({ hasText: "主要指数" });
     await expect15s(coreIndex).toBeVisible();
     await expect(coreIndex.getByText(/数据截至/)).toHaveCount(0);
   });
@@ -228,7 +224,7 @@ test.describe("市场卡片口径标注", () => {
   test("回落口径卡片标注「按最近完整日」且不重复判据日", async ({ page }) => {
     await mockFallbackDistribution(page);
     await page.goto("/market");
-    await page.getByRole("tab", { name: "A股全景" }).click();
+    await page.getByRole("tab", { name: "A股市场" }).click();
     const card = page.locator(".ant-card").filter({ hasText: "A股涨跌分布" });
     await expect15s(card.getByText(/数据截至\s*9月8日/).first()).toBeVisible();
     await expect15s(card.getByText("按最近完整日").first()).toBeVisible();
@@ -241,7 +237,7 @@ test.describe("市场卡片口径标注", () => {
   test("北向停更分支显示「数据源已停更」", async ({ page }) => {
     await mockDiscontinuedNorthbound(page);
     await page.goto("/market");
-    await page.getByRole("tab", { name: "资金流向" }).click();
+    await page.getByRole("tab", { name: "A股市场" }).click();
     const card = page.locator(".ant-card").filter({ hasText: "北向资金" });
     await expect15s(card.getByText(/数据截至\s*9月7日/).first()).toBeVisible();
     await expect15s(card.getByText("数据源已停更").first()).toBeVisible();
@@ -267,7 +263,7 @@ test.describe("市场卡片口径标注", () => {
   test("未解析出判据日不渲染 0 只（items:[] 走空态而非全 0 桶）", async ({ page }) => {
     await mockUnresolvedDistribution(page);
     await page.goto("/market");
-    await page.getByRole("tab", { name: "A股全景" }).click();
+    await page.getByRole("tab", { name: "A股市场" }).click();
     const card = page.locator(".ant-card").filter({ hasText: "A股涨跌分布" });
     await expect15s(card.getByTestId("distribution-empty")).toBeVisible();
     // 核心断言：不得出现"上涨 0 只 / 下跌 0 只"，也不得出现空图

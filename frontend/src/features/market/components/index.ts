@@ -1,4 +1,8 @@
 export { GlobalMarketBoard } from "./GlobalMarketBoard";
+export { CommodityBoard } from "./CommodityBoard";
+export { FxRatesBoard } from "./FxRatesBoard";
+export { MarketHeatmapCard } from "./MarketHeatmapCard";
+export { HksccHoldingsCard } from "./HksccHoldingsCard";
 export { GlobalIndexCardView } from "./GlobalIndexCardView";
 export { DataSourceBadge, PriceSourceBadge } from "./DataSourceBadge";
 export { CoreIndexCards } from "./CoreIndexCards";

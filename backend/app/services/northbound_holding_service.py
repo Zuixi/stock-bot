@@ -13,6 +13,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.industry_research import IndustryMetric
+from app.models.stock import Stock
 from app.services import _market_common as mc
 from app.services import industry_registry as reg
 from app.services import market_activity_service
@@ -141,9 +142,167 @@ async def quarter_is_ingested(
 
 
 async def coverage(db: AsyncSession) -> Row:
+    """季度覆盖对账：`{季末: 行数}` + 最新季末。"""
     m = IndustryMetric
     rows = (await db.execute(select(m.period, m.id).where(m.metric_key == _KEY))).all()
     per_q: dict[date, int] = {}
     for p, _ in rows:
         per_q[p] = per_q.get(p, 0) + 1
     return {"per_quarter": dict(sorted(per_q.items())), "rows": len(rows)}
+
+
+_HOLDINGS_CALIBER_NOTE = (
+    "香港中央结算有限公司（CCASS 名义持有人汇总账户 · 陆股通季度持仓，季末后第 5 个北向交易日披露）"
+)
+
+
+async def get_northbound_holdings_snapshot(db: AsyncSession, *, limit: int = 10) -> dict[str, Any]:
+    """全市场「香港中央结算有限公司（陆股通）季度持仓」只读快照（取最新已落库季末）。
+
+    遵循 Ruling 19：明确标注名义持有人汇总账户（陆股通持仓）；缺数据时返回空集合。
+    """
+    periods_res = await db.execute(
+        select(IndustryMetric.period, func.max(IndustryMetric.published_at))
+        .where(IndustryMetric.metric_key == "northbound_holding_quarterly")
+        .group_by(IndustryMetric.period)
+        .order_by(IndustryMetric.period.desc())
+        .limit(2)
+    )
+    period_rows = periods_res.all()
+    if not period_rows:
+        return {
+            "as_of": None,
+            "published_at": None,
+            "caliber_note": _HOLDINGS_CALIBER_NOTE,
+            "total_stocks": 0,
+            "top_holdings": [],
+            "top_industries": [],
+        }
+
+    latest_period, published_at = period_rows[0]
+    prev_period = period_rows[1][0] if len(period_rows) > 1 else None
+
+    prev_map: dict[int, float] = {}
+    if prev_period is not None:
+        prev_q = await db.execute(
+            select(IndustryMetric.stock_id, IndustryMetric.value).where(
+                IndustryMetric.metric_key == "northbound_holding_quarterly",
+                IndustryMetric.period == prev_period,
+                IndustryMetric.stock_id.is_not(None),
+            )
+        )
+        for sid, val in prev_q.all():
+            if sid is not None and val is not None:
+                prev_map[int(sid)] = float(val)
+
+    cur_q = await db.execute(
+        select(
+            IndustryMetric.stock_id,
+            IndustryMetric.value,
+            IndustryMetric.extra,
+            Stock.symbol,
+            Stock.name,
+            Stock.industry,
+        )
+        .outerjoin(Stock, Stock.id == IndustryMetric.stock_id)
+        .where(
+            IndustryMetric.metric_key == "northbound_holding_quarterly",
+            IndustryMetric.period == latest_period,
+        )
+    )
+    cur_rows = cur_q.all()
+
+    # 拉取全市场最新交易日收盘价以估算持仓市值（亿元），缺日或无行情时仅展示万股与持股比
+    latest_quote_date = (
+        await db.execute(text("SELECT MAX(trade_date) FROM daily_quotes"))
+    ).scalar_one_or_none()
+    close_map: dict[int, float] = {}
+    if latest_quote_date is not None:
+        q_rows = (
+            await db.execute(
+                text(
+                    "SELECT stock_id, close FROM daily_quotes "
+                    "WHERE trade_date = :d AND close IS NOT NULL"
+                ),
+                {"d": latest_quote_date},
+            )
+        ).all()
+        close_map = {int(sid): float(c) for sid, c in q_rows}
+
+    records: list[dict[str, Any]] = []
+    industry_agg: dict[str, dict[str, Any]] = {}
+    for sid, val, extra, symbol, stock_name, industry in cur_rows:
+        if val is None:
+            continue
+        vol_wan = float(val)
+        meta = extra if isinstance(extra, dict) else {}
+        ts_code = str(meta.get("ts_code") or symbol or "")
+        name = str(stock_name or meta.get("name") or ts_code)
+        ratio_raw = meta.get("ratio_pct")
+        ratio_pct = float(ratio_raw) if ratio_raw is not None else None
+        ind_name = str(industry or "其他")
+
+        close = close_map.get(int(sid)) if sid is not None else None
+        mv_yi = round(vol_wan * 1e4 * close / 1e8, 2) if close is not None else None
+
+        prev_vol = prev_map.get(int(sid)) if sid is not None else None
+        qoq_pct = (
+            round((vol_wan - prev_vol) / prev_vol * 100, 2)
+            if (prev_vol is not None and prev_vol > 0)
+            else None
+        )
+
+        records.append(
+            {
+                "symbol": str(symbol or ts_code.split(".")[0]),
+                "ts_code": ts_code,
+                "name": name,
+                "industry": ind_name,
+                "shares_wan": round(vol_wan, 2),
+                "ratio_pct": round(ratio_pct, 2) if ratio_pct is not None else None,
+                "market_value_yi": mv_yi,
+                "qoq_pct": qoq_pct,
+            }
+        )
+
+        agg = industry_agg.setdefault(
+            ind_name,
+            {"industry": ind_name, "stock_count": 0, "market_value_yi": 0.0, "has_mv": False},
+        )
+        agg["stock_count"] += 1
+        if mv_yi is not None:
+            agg["market_value_yi"] = round(agg["market_value_yi"] + mv_yi, 2)
+            agg["has_mv"] = True
+
+    records.sort(
+        key=lambda r: (
+            r["market_value_yi"] if r["market_value_yi"] is not None else -1.0,
+            r["ratio_pct"] if r["ratio_pct"] is not None else -1.0,
+            r["shares_wan"],
+        ),
+        reverse=True,
+    )
+    industries_list = [
+        {
+            "industry": v["industry"],
+            "stock_count": v["stock_count"],
+            "market_value_yi": v["market_value_yi"] if v["has_mv"] else None,
+        }
+        for v in industry_agg.values()
+    ]
+    industries_list.sort(
+        key=lambda i: (
+            i["market_value_yi"] if i["market_value_yi"] is not None else -1.0,
+            i["stock_count"],
+        ),
+        reverse=True,
+    )
+
+    return {
+        "as_of": latest_period.isoformat(),
+        "published_at": published_at.isoformat() if published_at is not None else None,
+        "caliber_note": _HOLDINGS_CALIBER_NOTE,
+        "total_stocks": len(records),
+        "top_holdings": records[:limit],
+        "top_industries": industries_list[:8],
+    }

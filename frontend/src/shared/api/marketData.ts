@@ -152,3 +152,204 @@ export const fetchSectorTrends = (dimension: SectorDimension = "industry", days 
       leaderChangeCount: d.leaderChangeCount ?? 0,
       leaderChanges: d.leaderChanges ?? [],
     }));
+
+// ---- 宏观大宗商品 / 外汇与美债 / 陆股通季度持仓 ----
+
+interface BackendCommodityItem {
+  code: string;
+  name: string;
+  category: string;
+  category_label: string;
+  venue: string;
+  unit: string;
+  currency: string;
+  scope: "core" | "extended";
+  price: number | null;
+  change: number | null;
+  pct_change: number | null;
+  spark: number[];
+  trade_date: string | null;
+}
+
+interface BackendCommodityBoard {
+  as_of: string | null;
+  updated_at: string;
+  items: BackendCommodityItem[];
+}
+
+export interface CommodityItem {
+  code: string;
+  name: string;
+  category: string;
+  categoryLabel: string;
+  venue: string;
+  unit: string;
+  currency: string;
+  scope: "core" | "extended";
+  price: number | null;
+  change: number | null;
+  pctChange: number | null;
+  spark: number[];
+  tradeDate: string | null;
+}
+
+export interface CommodityBoard {
+  asOf: string | null;
+  updatedAt: string;
+  items: CommodityItem[];
+}
+
+export function fetchCommodities(): Promise<CommodityBoard> {
+  return apiGet<BackendCommodityBoard>("/api/v1/market/commodities").then((b) => ({
+    asOf: b.as_of,
+    updatedAt: b.updated_at,
+    items: (b.items ?? []).map((i) => ({
+      code: i.code,
+      name: i.name,
+      category: i.category,
+      categoryLabel: i.category_label,
+      venue: i.venue,
+      unit: i.unit,
+      currency: i.currency,
+      scope: i.scope,
+      price: i.price,
+      change: i.change,
+      pctChange: i.pct_change,
+      spark: i.spark ?? [],
+      tradeDate: i.trade_date,
+    })),
+  }));
+}
+
+interface BackendFxRateItem {
+  code: string;
+  name: string;
+  kind: "fx" | "index" | "yield";
+  unit: string;
+  price: number | null;
+  change: number | null;
+  pct_change: number | null;
+  change_unit: "%" | "bp";
+  spark: number[];
+  trade_date: string | null;
+}
+
+interface BackendFxBoard {
+  as_of: string | null;
+  updated_at: string;
+  items: BackendFxRateItem[];
+}
+
+export interface FxRateItem {
+  code: string;
+  name: string;
+  kind: "fx" | "index" | "yield";
+  unit: string;
+  price: number | null;
+  change: number | null;
+  pctChange: number | null;
+  changeUnit: "%" | "bp";
+  spark: number[];
+  tradeDate: string | null;
+}
+
+export interface FxBoard {
+  asOf: string | null;
+  updatedAt: string;
+  items: FxRateItem[];
+}
+
+export function fetchFxRates(): Promise<FxBoard> {
+  return apiGet<BackendFxBoard>("/api/v1/market/fx-rates").then((b) => ({
+    asOf: b.as_of,
+    updatedAt: b.updated_at,
+    items: (b.items ?? []).map((i) => ({
+      code: i.code,
+      name: i.name,
+      kind: i.kind,
+      unit: i.unit,
+      price: i.price,
+      change: i.change,
+      pctChange: i.pct_change,
+      changeUnit: i.change_unit,
+      spark: i.spark ?? [],
+      tradeDate: i.trade_date,
+    })),
+  }));
+}
+
+interface BackendNorthboundHoldingStock {
+  symbol: string;
+  ts_code: string;
+  name: string;
+  industry: string;
+  shares_wan: number;
+  ratio_pct: number | null;
+  market_value_yi: number | null;
+  qoq_pct: number | null;
+}
+
+interface BackendNorthboundHoldingIndustry {
+  industry: string;
+  stock_count: number;
+  market_value_yi: number | null;
+}
+
+interface BackendNorthboundHoldings {
+  as_of: string | null;
+  published_at: string | null;
+  caliber_note: string;
+  total_stocks: number;
+  top_holdings: BackendNorthboundHoldingStock[];
+  top_industries: BackendNorthboundHoldingIndustry[];
+}
+
+export interface NorthboundHoldingStock {
+  symbol: string;
+  tsCode: string;
+  name: string;
+  industry: string;
+  sharesWan: number;
+  ratioPct: number | null;
+  marketValueYi: number | null;
+  qoqPct: number | null;
+}
+
+export interface NorthboundHoldingIndustry {
+  industry: string;
+  stockCount: number;
+  marketValueYi: number | null;
+}
+
+export interface NorthboundHoldings {
+  asOf: string | null;
+  publishedAt: string | null;
+  caliberNote: string;
+  totalStocks: number;
+  topHoldings: NorthboundHoldingStock[];
+  topIndustries: NorthboundHoldingIndustry[];
+}
+
+export function fetchNorthboundHoldings(limit = 10): Promise<NorthboundHoldings> {
+  return apiGet<BackendNorthboundHoldings>("/api/v1/market/northbound-holdings", { limit }).then((b) => ({
+    asOf: b.as_of,
+    publishedAt: b.published_at,
+    caliberNote: b.caliber_note,
+    totalStocks: b.total_stocks ?? 0,
+    topHoldings: (b.top_holdings ?? []).map((s) => ({
+      symbol: s.symbol,
+      tsCode: s.ts_code,
+      name: s.name,
+      industry: s.industry,
+      sharesWan: s.shares_wan,
+      ratioPct: s.ratio_pct,
+      marketValueYi: s.market_value_yi,
+      qoqPct: s.qoq_pct,
+    })),
+    topIndustries: (b.top_industries ?? []).map((i) => ({
+      industry: i.industry,
+      stockCount: i.stock_count,
+      marketValueYi: i.market_value_yi,
+    })),
+  }));
+}

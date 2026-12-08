@@ -90,12 +90,13 @@ test.describe("响应式：四档视口下不得横向溢出", () => {
  * 的 `scrollHeight` 实测里都没有横向溢出）；再加两档会让运行时间翻倍而信息量为零。
  */
 const TAB_CASES = [
-  { key: "overview", label: "指数总览" },
-  { key: "panorama", label: "A股全景" },
-  { key: "moneyflow", label: "资金流向" },
-  { key: "lifecycle", label: "热度追踪" },
+  { key: "global", label: "海外市场" },
+  { key: "commodities", label: "大宗商品" },
+  { key: "fx", label: "外汇市场" },
+  { key: "ashare", label: "A股市场" },
   { key: "dataface", label: "数据面" },
   { key: "sentiment", label: "短线情绪" },
+  { key: "lifecycle", label: "热度追踪" },
 ] as const;
 
 test.describe("响应式：/market 六个 Tab 在窄屏下不得横向溢出", () => {
@@ -176,7 +177,7 @@ test.describe("响应式：窄屏下指数卡名称可辨识（§4.1）", () => 
       await page.goto("/market", { waitUntil: "domcontentloaded" });
       await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
       // 等到名称真的上屏（react-query settle）再断言，避免在 loading 窗口内空转
-      const board = page.locator(".ant-card").filter({ hasText: "A股核心指数" }).first();
+      const board = page.locator(".ant-card").filter({ hasText: "主要指数" }).first();
       const name = board.locator(".global-index-card__name").first();
       await expect(name).toHaveText("上证指数");
       // 名称被截断的判据是 `scrollWidth > clientWidth`（`toHaveText` 抓不到

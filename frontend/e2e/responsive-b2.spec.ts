@@ -213,10 +213,10 @@ test.describe("B2：窄屏下图表仍在（§4.5 逐组件）", () => {
     }
   });
 
-  test("treemap 二级形态（SectorHeatmap，`/market` A股全景）窄屏仍在", async ({ page }) => {
+  test("treemap 二级形态（个股+板块热力图，`/market` A股市场）窄屏仍在", async ({ page }) => {
     for (const width of [NARROW, WIDE]) {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto("/market?tab=panorama", { waitUntil: "domcontentloaded" });
+      await page.goto("/market?tab=ashare", { waitUntil: "domcontentloaded" });
       await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
       await page.waitForTimeout(2000);
 

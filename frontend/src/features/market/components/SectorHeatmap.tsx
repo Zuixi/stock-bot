@@ -13,9 +13,14 @@ import { useMarketPolling } from "../hooks/useMarketPolling";
 const heatColor = (pct: number, c: ThemePalette) =>
   hexLerp(c.border, pct >= 0 ? c.up : c.down, Math.min(1, Math.abs(pct) / 5));
 
-export interface SectorHeatmapProps { previousDate?: string | null }
+export interface SectorHeatmapProps {
+  /** 上一交易日（来自 `/market/panorama`）；有值才给"昨日"切换，缺失不假装可回看。 */
+  previousDate?: string | null;
+  /** 可选前置控件（供组合热力图切换「个股+板块 / 仅行业板块」）。 */
+  extraPrefix?: React.ReactNode;
+}
 
-export function SectorHeatmap({ previousDate }: SectorHeatmapProps) {
+export function SectorHeatmap({ previousDate, extraPrefix }: SectorHeatmapProps) {
   const navigate = useNavigate();
   const { colors } = useTheme();
   const { refetchInterval } = useMarketPolling();
@@ -71,7 +76,8 @@ export function SectorHeatmap({ previousDate }: SectorHeatmapProps) {
     <Card
       title="板块热力图" size="small"
       extra={
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {extraPrefix}
           {previousDate ? (
             <Segmented<"today" | "prev"> size="small" value={mode} onChange={setMode} options={[{ label: "今日", value: "today" }, { label: "昨日", value: "prev" }]} />
           ) : null}

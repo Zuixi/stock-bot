@@ -201,7 +201,7 @@ async function openTab(page: Page, name: string) {
  */
 async function openContinuity(page: Page) {
   await page.goto("/market");
-  await page.getByRole("tab", { name: "A股全景" }).click();
+  await page.getByRole("tab", { name: "A股市场" }).click();
   const toggle = page.getByTestId("sector-continuity-toggle");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");

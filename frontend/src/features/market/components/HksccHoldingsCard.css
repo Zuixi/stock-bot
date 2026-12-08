@@ -1,0 +1,74 @@
+.hkscc-note {
+  display: block;
+  font-size: 11.5px;
+  margin-top: 2px;
+  margin-bottom: 8px;
+}
+
+.hkscc-industries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.hkscc-table-wrap {
+  overflow-x: auto;
+}
+
+.hkscc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.hkscc-table th,
+.hkscc-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.hkscc-table th {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.hkscc-table th.num,
+.hkscc-table td.num {
+  text-align: right;
+}
+
+.hkscc-table__row {
+  cursor: pointer;
+}
+
+.hkscc-table__row:hover {
+  background: var(--hover);
+}
+
+.hkscc-table__name {
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-right: 6px;
+}
+
+.hkscc-table__code {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.hkscc-table__ind {
+  color: var(--text-secondary);
+}
+
+.hkscc-empty {
+  height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}

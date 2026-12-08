@@ -265,3 +265,74 @@ class DataFreshnessOut(BaseModel):
     failed_jobs: list[JobFailureOut] = []
     coverage: list[CoverageOut] = []
     market_metrics: MarketMetricsFreshnessOut | None = None
+
+
+class CommodityItemOut(BaseModel):
+    """大宗商品单条品种卡片（核心 + 投资者扩展）。"""
+
+    code: str
+    name: str
+    category: str
+    category_label: str
+    venue: str
+    unit: str
+    currency: str
+    scope: Literal["core", "extended"]
+    price: float | None = None
+    change: float | None = None
+    pct_change: float | None = None
+    spark: list[float] = Field(default_factory=list)
+    trade_date: str | None = None
+
+
+class CommodityBoardOut(BaseModel):
+    as_of: str | None = None
+    updated_at: str
+    items: list[CommodityItemOut] = Field(default_factory=list)
+
+
+class FxRateItemOut(BaseModel):
+    """外汇市场与美债收益率单卡。"""
+
+    code: str
+    name: str
+    kind: Literal["fx", "index", "yield"]
+    unit: str
+    price: float | None = None
+    change: float | None = None
+    pct_change: float | None = None
+    change_unit: Literal["%", "bp"] = "%"
+    spark: list[float] = Field(default_factory=list)
+    trade_date: str | None = None
+
+
+class FxBoardOut(BaseModel):
+    as_of: str | None = None
+    updated_at: str
+    items: list[FxRateItemOut] = Field(default_factory=list)
+
+
+class NorthboundHoldingStockOut(BaseModel):
+    symbol: str
+    ts_code: str
+    name: str
+    industry: str
+    shares_wan: float
+    ratio_pct: float | None = None
+    market_value_yi: float | None = None
+    qoq_pct: float | None = None
+
+
+class NorthboundHoldingIndustryOut(BaseModel):
+    industry: str
+    stock_count: int
+    market_value_yi: float | None = None
+
+
+class NorthboundHoldingsOut(BaseModel):
+    as_of: str | None = None
+    published_at: str | None = None
+    caliber_note: str
+    total_stocks: int = 0
+    top_holdings: list[NorthboundHoldingStockOut] = Field(default_factory=list)
+    top_industries: list[NorthboundHoldingIndustryOut] = Field(default_factory=list)

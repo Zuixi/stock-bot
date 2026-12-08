@@ -14,6 +14,7 @@ from app.schemas import limit_up as lu
 from app.schemas import market_data as md
 from app.services import limit_up_service as lus
 from app.services import limit_up_stock_history_service as luh
+from app.services import macro_market_service, northbound_holding_service
 from app.services import market_data_service as mds
 from app.services import market_sentiment_composite_service as msc
 from app.services import sentiment_metric_service as sms
@@ -65,6 +66,29 @@ async def _val_or_404(coro: Awaitable[Any], cls: type[_T], msg: str) -> _T:
         return cast(_T, getattr(cls, "model_validate")(await coro))
     except KeyError:
         raise HTTPException(404, msg) from None
+
+
+@router.get("/commodities", response_model=md.CommodityBoardOut)
+async def get_commodities(cache: CacheDep) -> md.CommodityBoardOut:
+    """大宗商品看板（6 大类 · 核心 12 + 投资者扩展品种）。"""
+    payload = await macro_market_service.get_commodities_snapshot(cache)
+    return md.CommodityBoardOut.model_validate(payload)
+
+
+@router.get("/fx-rates", response_model=md.FxBoardOut)
+async def get_fx_rates(cache: CacheDep) -> md.FxBoardOut:
+    """外汇市场与美 10Y 国债收益率（5 大宏观锚）。"""
+    payload = await macro_market_service.get_fx_rates_snapshot(cache)
+    return md.FxBoardOut.model_validate(payload)
+
+
+@router.get("/northbound-holdings", response_model=md.NorthboundHoldingsOut)
+async def get_northbound_holdings(
+    db: DbDep, limit: int = Query(default=10, ge=1, le=50)
+) -> md.NorthboundHoldingsOut:
+    """香港中央结算有限公司（陆股通）季度持仓概览。"""
+    payload = await northbound_holding_service.get_northbound_holdings_snapshot(db, limit=limit)
+    return md.NorthboundHoldingsOut.model_validate(payload)
 
 
 @router.get("/sector-moneyflow", response_model=md.SectorMoneyflowListOut)

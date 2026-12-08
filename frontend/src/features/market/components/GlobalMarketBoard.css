@@ -1,0 +1,28 @@
+.global-board-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.global-board-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.global-board-group__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.global-board-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.global-board-card-wrap__tag {
+  display: flex;
+  align-items: center;
+}

@@ -60,6 +60,8 @@ _GLOBAL_SPECS: tuple[tuple[Any, ...], ...] = (
     ("000688.SH", "科创50", "CN", "asia", "index_daily", "1.000688"),
     ("000016.SH", "上证50", "CN", "asia", "index_daily", "1.000016"),
     ("899050.BJ", "北证50", "CN", "asia", "index_daily", "0.899050"),
+    ("000680.SH", "科创综指", "CN", "asia", "index_daily", "1.000680"),
+    ("000852.SH", "中证1000", "CN", "asia", "index_daily", "1.000852"),
     ("HSI", "恒生指数", "HK", "asia", "index_global", "100.HSI"),
     ("HKTECH", "恒生科技指数", "HK", "asia", "index_global", None),
     ("N225", "日经225", "JP", "asia", "index_global", "100.N225"),
