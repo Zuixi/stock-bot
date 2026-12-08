@@ -1,3 +1,12 @@
+## 2026-12-09 - fix(nav,market,news): 全面消除 `/market` 与 `/news` 菜单切换与筛选抖动
+
+- [`routeKey.ts`](../frontend/src/app/router/routeKey.ts) 将顶层壳错误边界键固定为 `"/main"`（`/` 独立），并在 [`MainLayout.tsx`](../frontend/src/app/layouts/MainLayout.tsx) 内层 `<Outlet />` 挂 `routeOutletKey`，`ModuleSideNav` 按 `moduleKey` 锚定：在 `/market/*` 与 `/news/*` 全部左侧菜单间切换时不再重挂顶栏与侧栏。
+- [`NewsDragonTigerView.tsx`](../frontend/src/features/content/NewsDragonTigerView.tsx)、[`NewsBlockTradesView.tsx`](../frontend/src/features/content/NewsBlockTradesView.tsx)、[`NewsFeedWorkspace.tsx`](../frontend/src/features/content/NewsFeedWorkspace.tsx)、[`NewsBriefingView.tsx`](../frontend/src/features/content/NewsBriefingView.tsx)、[`ContentInspector.tsx`](../frontend/src/features/content/ContentInspector.tsx) 及 `/market` 侧 [`market-rankings`](../frontend/src/pages/market-rankings/index.tsx)、[`market-hot-sectors`](../frontend/src/pages/market-hot-sectors/index.tsx)、[`market-category`](../frontend/src/pages/market-category/index.tsx) 统一补齐 `keepPreviousData`（或按频道保旧）、表格原地 `loading` 态与防抖，避免筛选/翻页/切榜时卸载重绘抖动。
+
+## 2026-12-08 - feat(news): 重构 `/news` 专业投研资讯中心与 `/api/v1/content` 全套读面
+
+- 将 `/news` 升级为登录可见的扁平语义子路由投研工作台（`/news` 今日要闻台 + `/news/announcements` · `/news/policy` · `/news/research` · `/news/flash` · `/news/dragon-tiger` · `/news/block-trades`），接入左树 `NEWS_MODULE_TREE`、Master-Detail 验原/30日事件链/批注面板、对比表切换、键盘导航与龙虎榜/大宗交易量化看板；后端 `/api/v1/content` 收紧为登录态并新增 `/feed`、`/nav-summary`、`/brief`、`/{id}/context`、`/batch-state`、`/market/dragon-tiger`、`/market/block-trades` 及确定性规则分类与预留抽取扩展槽（暂不接 AI）。
+
 ## 2026-12-08 - feat(market): `/market` 重构为宏观到微观信息流（首版实现）
 
 - **信息流与去噪**：将 `/market`（[index.tsx](../frontend/src/pages/market/index.tsx)、[sections.tsx](../frontend/src/pages/market/sections.tsx)）重构为 **海外市场 → 大宗商品 → 外汇市场 → A股市场 → 数据面 → 短线情绪 → 热度追踪** 分区，兼容 `?tab=overview|panorama|moneyflow|lifecycle` 参数，去除冗余层级编号与目录式提示条。

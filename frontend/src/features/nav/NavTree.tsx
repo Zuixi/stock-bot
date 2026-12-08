@@ -17,12 +17,22 @@ export interface NavTreeProps {
   "data-testid"?: string;
 }
 
-export function matchActiveKey(nodes: NavNode[], pathname: string): string | undefined {
-  let best: { key: string; length: number } | undefined;
+export function matchActiveKey(nodes: NavNode[], pathname: string, search = ""): string | undefined {
+  const full = `${pathname}${search}`;
+  let best: { key: string; score: number } | undefined;
   const walk = (list: NavNode[]) => {
     for (const node of list) {
-      if (node.path && (pathname === node.path || pathname.startsWith(`${node.path}/`))) {
-        if (!best || node.path.length > best.length) best = { key: node.key, length: node.path.length };
+      if (node.path) {
+        const hasQuery = node.path.includes("?");
+        if (hasQuery) {
+          if (full === node.path) {
+            const score = node.path.length + 1000;
+            if (!best || score > best.score) best = { key: node.key, score };
+          }
+        } else if (pathname === node.path || pathname.startsWith(`${node.path}/`)) {
+          const score = node.path.length + (pathname === node.path && !search ? 500 : 0);
+          if (!best || score > best.score) best = { key: node.key, score };
+        }
       }
       if (node.children?.length) walk(node.children);
     }
@@ -34,9 +44,19 @@ export function matchActiveKey(nodes: NavNode[], pathname: string): string | und
 function toMenuItems(nodes: NavNode[], onLeafClick: (n: NavNode) => void, navigateOnLeafClick: boolean): NavTreeNode[] {
   return nodes.map((node) => {
     const label = (
-      <span data-nav-label={node.title}>
-        {node.title}
-        {node.badge && <CountBadge badge={node.badge} />}
+      <span
+        data-nav-label={node.title}
+        style={node.meta ? { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 } : undefined}
+      >
+        <span>
+          {node.title}
+          {node.badge && <CountBadge badge={node.badge} />}
+        </span>
+        {node.meta && (
+          <span className="num" style={{ fontSize: 11, color: "var(--text-secondary)", fontWeight: 500 }}>
+            {node.meta}
+          </span>
+        )}
       </span>
     );
     if (!node.children?.length) {
@@ -68,12 +88,12 @@ export function NavTree({
   "data-testid": dataTestId,
 }: NavTreeProps) {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const items = useMemo(
     () => toMenuItems(nodes, (n) => n.path && navigate(n.path), navigateOnLeafClick),
     [nodes, navigate, navigateOnLeafClick]
   );
-  const selectedKey = useMemo(() => matchActiveKey(nodes, pathname), [nodes, pathname]);
+  const selectedKey = useMemo(() => matchActiveKey(nodes, pathname, search), [nodes, pathname, search]);
 
   return (
     <Menu

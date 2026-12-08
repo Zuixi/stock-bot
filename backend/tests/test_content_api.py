@@ -362,8 +362,9 @@ async def _patch(app: FastAPI, path: str, *, token: str | None, json: dict[str, 
 
 
 @requires_pg
-async def test_list_is_public_and_user_state_is_null_for_anonymous(
+async def test_list_requires_login_and_returns_metrics(
     content_app: tuple[FastAPI, AsyncSession],
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
 ) -> None:
     app, session = content_app
     content_ids: list[int] = []
@@ -371,23 +372,28 @@ async def test_list_is_public_and_user_state_is_null_for_anonymous(
         first, _ = await _seed(session)
         content_ids = [first]
 
-        resp = await _get(app, "/api/v1/content", params={"content_type": "announcement"})
+        anon = await _get(app, "/api/v1/content", params={"content_type": "announcement"})
+        assert anon.status_code == 401, "/api/v1/content 已收紧为登录可见 → 401"
+
+        token = _token(rsa_key_pair)
+        resp = await _get(
+            app, "/api/v1/content", token=token, params={"content_type": "announcement"}
+        )
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        # 裸数组：前端直接当列表用，没有 {items: …} 信封
         assert isinstance(body, list) and body, body
         ours = [row for row in body if row["id"] == first]
         assert ours, "测试内容行不在第一页（发布时点排序失效）"
         item = ours[0]
         assert item["content_type"] == "announcement"
         assert item["source_name"] == TEST_SOURCE
-        assert item["user_state"] is None, "匿名读到的 user_state 必须是 null（不是 'new'）"
+        assert item["user_state"] is None
         assert item["metrics"], "列表必须下发定期报告核心指标（S3.4 列表契约）"
         assert item["metrics"][0]["metric_key"] == "net_profit"
         assert [e["entity_id"] for e in item["entities"]] == ["600000"]
-        assert all(row["user_state"] is None for row in body)
-        # 类型过滤生效：news 行不出现
         assert all(row["content_type"] == "announcement" for row in body)
+        assert item["fine_subtype"] == "adhoc"
+        assert item["extraction_meta"]["ai_enabled"] is False
     finally:
         await _cleanup(session, content_ids)
 
@@ -395,14 +401,16 @@ async def test_list_is_public_and_user_state_is_null_for_anonymous(
 @requires_pg
 async def test_detail_returns_entities_and_metrics(
     content_app: tuple[FastAPI, AsyncSession],
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
 ) -> None:
     app, session = content_app
     content_ids: list[int] = []
     try:
         first, _ = await _seed(session)
         content_ids = [first]
+        token = _token(rsa_key_pair)
 
-        resp = await _get(app, f"/api/v1/content/{first}")
+        resp = await _get(app, f"/api/v1/content/{first}", token=token)
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["id"] == first
@@ -415,7 +423,12 @@ async def test_detail_returns_entities_and_metrics(
         assert metric["value"] == pytest.approx(1234.5)
         assert metric["source_span"]["kind"] == "structured", "没有原文定位就没有溯源"
 
-        missing = await _get(app, "/api/v1/content/999999999")
+        ctx = await _get(app, f"/api/v1/content/{first}/context", token=token)
+        assert ctx.status_code == 200, ctx.text
+        assert ctx.json()["item"]["id"] == first
+        assert ctx.json()["source_spans"]
+
+        missing = await _get(app, "/api/v1/content/999999999", token=token)
         assert missing.status_code == 404
     finally:
         await _cleanup(session, content_ids)
@@ -435,7 +448,10 @@ async def test_user_state_is_per_user(
         user_b = _token(rsa_key_pair)
 
         patched = await _patch(
-            app, f"/api/v1/content/{first}/state", token=user_a, json={"status": "read"}
+            app,
+            f"/api/v1/content/{first}/state",
+            token=user_a,
+            json={"status": "read", "note": "重点跟踪Q3毛利率"},
         )
         assert patched.status_code == 200, patched.text
         assert patched.json() == {"status": "read"}
@@ -443,11 +459,13 @@ async def test_user_state_is_per_user(
         # B 看不到 A 的已读（事实层没有用户状态列）
         b_body = (await _get(app, f"/api/v1/content/{first}", token=user_b)).json()
         assert b_body["user_state"] is None
+        assert b_body["user_note"] is None
         # A 自己看得到
         a_body = (await _get(app, f"/api/v1/content/{first}", token=user_a)).json()
         assert a_body["user_state"] == "read"
+        assert a_body["user_note"] == "重点跟踪Q3毛利率"
 
-        # 列表也带同样的状态；status 过滤只命中 A 的那条
+        # 列表也带同样的状态；status 过滤只命中 A 的那条；status=new 命中 B（无状态行）
         a_list = (await _get(app, "/api/v1/content", token=user_a)).json()
         assert next(row for row in a_list if row["id"] == first)["user_state"] == "read"
         a_filtered = await _get(app, "/api/v1/content", token=user_a, params={"status": "read"})
@@ -456,6 +474,9 @@ async def test_user_state_is_per_user(
         b_filtered = await _get(app, "/api/v1/content", token=user_b, params={"status": "read"})
         assert b_filtered.status_code == 200
         assert first not in [row["id"] for row in b_filtered.json()]
+        b_unread = await _get(app, "/api/v1/content", token=user_b, params={"status": "new"})
+        assert b_unread.status_code == 200
+        assert first in [row["id"] for row in b_unread.json()]
 
         # 再次 PATCH 同一状态是幂等的（不是 409）
         again = await _patch(
@@ -469,18 +490,23 @@ async def test_user_state_is_per_user(
 @requires_pg
 async def test_entity_filter_requires_both_params(
     content_app: tuple[FastAPI, AsyncSession],
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
 ) -> None:
     app, session = content_app
     content_ids: list[int] = []
     try:
         first, _ = await _seed(session)
         content_ids = [first]
+        token = _token(rsa_key_pair)
 
-        resp = await _get(app, "/api/v1/content", params={"entity_type": "stock"})
+        resp = await _get(app, "/api/v1/content", token=token, params={"entity_type": "stock"})
         assert resp.status_code == 422, "只给 entity_type 无法定位实体，必须 422"
 
         ok = await _get(
-            app, "/api/v1/content", params={"entity_type": "stock", "entity_id": "600000"}
+            app,
+            "/api/v1/content",
+            token=token,
+            params={"entity_type": "stock", "entity_id": "600000"},
         )
         assert ok.status_code == 200, ok.text
         assert first in [row["id"] for row in ok.json()]
@@ -491,6 +517,7 @@ async def test_entity_filter_requires_both_params(
 @requires_pg
 async def test_report_default_hides_ineffective(
     content_app: tuple[FastAPI, AsyncSession],
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
 ) -> None:
     """默认隐藏自动判定无效的研报；``include_ineffective=true`` 才给"显示被过滤"。"""
     app, session = content_app
@@ -498,8 +525,9 @@ async def test_report_default_hides_ineffective(
     try:
         ids = await _seed_reports(session)
         content_ids = list(ids.values())
+        token = _token(rsa_key_pair)
 
-        resp = await _get(app, "/api/v1/content", params={"content_type": "report"})
+        resp = await _get(app, "/api/v1/content", token=token, params={"content_type": "report"})
         assert resp.status_code == 200, resp.text
         body = resp.json()
         returned = [row["id"] for row in body]
@@ -514,6 +542,7 @@ async def test_report_default_hides_ineffective(
         shown = await _get(
             app,
             "/api/v1/content",
+            token=token,
             params={"content_type": "report", "include_ineffective": True},
         )
         assert shown.status_code == 200, shown.text
@@ -525,7 +554,7 @@ async def test_report_default_hides_ineffective(
         assert "superseded" in bad_row["ineffective_reasons"]
 
         # 详情不过滤：被隐藏的研报仍能按 id 打开，且同样给原因
-        detail = await _get(app, f"/api/v1/content/{ids['superseded']}")
+        detail = await _get(app, f"/api/v1/content/{ids['superseded']}", token=token)
         assert detail.status_code == 200, detail.text
         detail_body = detail.json()
         assert detail_body["effective"] is False
@@ -537,6 +566,7 @@ async def test_report_default_hides_ineffective(
 @requires_pg
 async def test_report_confirmed_wins_over_auto_rules(
     content_app: tuple[FastAPI, AsyncSession],
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
 ) -> None:
     """人工 ``confirmed`` 压倒数自动判据：无量化字段、无行业也默认可见。"""
     app, session = content_app
@@ -544,8 +574,9 @@ async def test_report_confirmed_wins_over_auto_rules(
     try:
         ids = await _seed_reports(session)
         content_ids = list(ids.values())
+        token = _token(rsa_key_pair)
 
-        resp = await _get(app, "/api/v1/content", params={"content_type": "report"})
+        resp = await _get(app, "/api/v1/content", token=token, params={"content_type": "report"})
         assert resp.status_code == 200, resp.text
         row = next((r for r in resp.json() if r["id"] == ids["confirmed"]), None)
         assert row is not None, "人工确认的研报即使没有量化/行业也必须默认返回"
@@ -559,6 +590,7 @@ async def test_report_confirmed_wins_over_auto_rules(
 @requires_pg
 async def test_non_report_content_has_no_effective_flag(
     content_app: tuple[FastAPI, AsyncSession],
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
 ) -> None:
     """非研报不参与判定：``effective is None``、reasons 空，且永不被过滤。"""
     app, session = content_app
@@ -566,20 +598,49 @@ async def test_non_report_content_has_no_effective_flag(
     try:
         first, second = await _seed(session)
         content_ids = [first, second]
+        token = _token(rsa_key_pair)
 
-        resp = await _get(app, "/api/v1/content", params={"content_type": "announcement"})
+        resp = await _get(
+            app, "/api/v1/content", token=token, params={"content_type": "announcement"}
+        )
         assert resp.status_code == 200, resp.text
         body = resp.json()
         returned = [row["id"] for row in body]
-        # 两条公告都没有量化/行业，若误用研报判据就会被过滤——正是这条用例要钉住的
         assert first in returned and second in returned
         for row in body:
             assert row["effective"] is None
             assert row["ineffective_reasons"] == []
 
-        detail = (await _get(app, f"/api/v1/content/{second}")).json()
+        detail = (await _get(app, f"/api/v1/content/{second}", token=token)).json()
         assert detail["effective"] is None
         assert detail["ineffective_reasons"] == []
+    finally:
+        await _cleanup(session, content_ids)
+
+
+@requires_pg
+async def test_feed_nav_summary_brief_and_boards(
+    content_app: tuple[FastAPI, AsyncSession],
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
+) -> None:
+    """新增读面（feed / nav-summary / brief / dragon-tiger / block-trades）均需登录且结构完备。"""
+    app, session = content_app
+    content_ids: list[int] = []
+    try:
+        first, _ = await _seed(session)
+        content_ids = [first]
+        token = _token(rsa_key_pair)
+
+        for ep in (
+            "/api/v1/content/feed",
+            "/api/v1/content/nav-summary",
+            "/api/v1/content/brief",
+            "/api/v1/content/market/dragon-tiger",
+            "/api/v1/content/market/block-trades",
+        ):
+            assert (await _get(app, ep)).status_code == 401
+            ok = await _get(app, ep, token=token)
+            assert ok.status_code == 200, f"{ep}: {ok.text}"
     finally:
         await _cleanup(session, content_ids)
 

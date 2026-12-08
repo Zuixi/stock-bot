@@ -1,175 +1,234 @@
-"""Content feed & user state endpoints (`/api/v1/content`)."""
+"""Content feed, briefing, context, user state & quantitative news-board endpoints."""
 
 from __future__ import annotations
 
-from collections import defaultdict
+from datetime import date
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import DbDep, Lim100, OptionalUserDep
-from app.models.content import ContentEntity, ContentItem, ContentMetric, UserContentState
+from app.api.deps import CurrentUserDep, DbDep, Lim100
+from app.models.content import ContentItem
 from app.repositories import content_repo
-from app.schemas.content import ContentEntityOut, ContentItemOut, ContentMetricOut, ContentStateIn
-from app.services.research_report_service import evaluate_report
+from app.schemas.content import (
+    ContentBatchStateIn,
+    ContentBatchStateOut,
+    ContentBriefOut,
+    ContentContextOut,
+    ContentFeedOut,
+    ContentItemOut,
+    ContentNavSummaryOut,
+    ContentStateIn,
+    ContentStatusFilter,
+    ImpactLevel,
+    NewsBlockTradeBoardOut,
+    NewsDragonTigerBoardOut,
+)
+from app.services import content_service, news_boards_service
 
 router = APIRouter()
-StatusFilter = Literal["new", "read", "processed", "ignored", "archived"]
-CE, CI, CM, UCS = ContentEntity, ContentItem, ContentMetric, UserContentState
-_ITEM_ATTRS = (
-    "content_type source_name publisher_tier publisher title "
-    "published_at ingested_at url review_status"
-).split()
+WindowFilter = Literal["1d", "3d", "7d", "30d", "all"]
+SortMode = Literal["published_at", "priority"]
 
 
-def _build_item(
-    item: ContentItem,
-    user_state: str | None,
-    es: list[ContentEntityOut],
-    ms: list[ContentMetricOut],
-    *,
-    include_ineffective: bool = True,
-) -> ContentItemOut | None:
-    ex = item.extracted or {}
-    ev = (
-        evaluate_report(
-            review_status=item.review_status,
-            extracted=ex,
-            title=item.title,
-            metrics=ms,
-            entities=es,
-        )
-        if item.content_type == "report"
-        else None
-    )
-    if ev is not None and not ev.effective and not include_ineffective:
-        return None
-    return ContentItemOut(
-        id=int(item.id),
-        **{k: getattr(item, k) for k in _ITEM_ATTRS},
-        extracted=ex,
-        user_state=user_state,
-        entities=es,
-        metrics=ms,
-        effective=None if ev is None else ev.effective,
-        ineffective_reasons=[] if ev is None else list(ev.reasons),
-    )
-
-
-async def _load_maps(
-    db: AsyncSession, ids: list[int]
-) -> tuple[dict[int, list[ContentEntityOut]], dict[int, list[ContentMetricOut]]]:
-    emap: dict[int, list[ContentEntityOut]] = defaultdict(list)
-    mmap: dict[int, list[ContentMetricOut]] = defaultdict(list)
-    if not ids:
-        return emap, mmap
-    eq = select(CE).where(CE.content_id.in_(ids)).order_by(CE.entity_type, CE.entity_id)
-    for r in (await db.execute(eq)).scalars().all():
-        emap[int(r.content_id)].append(
-            ContentEntityOut(entity_type=r.entity_type, entity_id=r.entity_id)
-        )
-    mq = (
-        select(CM)
-        .where(CM.content_id.in_(ids))
-        .order_by(CM.content_id, CM.metric_key, CM.period, CM.id)
-    )
-    for m in (await db.execute(mq)).scalars().all():
-        mmap[int(m.content_id)].append(
-            ContentMetricOut(
-                metric_key=m.metric_key,
-                period=m.period,
-                value=None if m.value is None else float(m.value),
-                value_text=m.value_text,
-                unit=m.unit,
-                source_span=m.source_span or {},
-            )
-        )
-    return emap, mmap
-
-
-def _user_id(user: Any) -> UUID | None:
+def _require_uid(user: Any) -> UUID:
     raw = getattr(user, "user_id", None)
     if not raw or not getattr(user, "is_authenticated", False):
-        return None
+        raise HTTPException(401, "访问资讯中心需要登录")
     try:
         return UUID(str(raw))
     except ValueError:
+        raise HTTPException(401, "无效的用户身份标识") from None
+
+
+def _parse_trade_date(raw: str | None) -> date | None:
+    if not raw:
         return None
+    try:
+        return date.fromisoformat(raw.strip())
+    except ValueError:
+        raise HTTPException(400, "date 须为 ISO 格式，例如 2026-12-08") from None
 
 
 @router.get("", response_model=list[ContentItemOut])
 async def list_content(
     db: DbDep,
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     content_type: Annotated[str | None, Query(max_length=24)] = None,
     subtype: Annotated[str | None, Query(max_length=64)] = None,
     entity_type: Annotated[str | None, Query(max_length=24)] = None,
     entity_id: Annotated[str | None, Query(max_length=64)] = None,
-    content_status: Annotated[StatusFilter | None, Query(alias="status")] = None,
+    symbol: Annotated[str | None, Query(max_length=16)] = None,
+    content_status: Annotated[ContentStatusFilter | None, Query(alias="status")] = None,
+    watchlist_only: bool = False,
+    impact: ImpactLevel | None = None,
+    window: WindowFilter | None = None,
+    q: Annotated[str | None, Query(max_length=80)] = None,
+    sort: SortMode = "published_at",
     include_ineffective: bool = False,
     limit: Lim100 = 30,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[ContentItemOut]:
     if (entity_type is None) != (entity_id is None):
         raise HTTPException(422, "entity_type 与 entity_id 必须成对提供（只给一个无法定位实体）")
-    uid = _user_id(user)
-    if content_status is not None and uid is None:
-        raise HTTPException(401, "按 status 过滤需要登录（status 是当前用户自己的状态）")
-    q = select(CI, UCS.status).outerjoin(UCS, (UCS.content_id == CI.id) & (UCS.user_id == uid))
-    if content_type is not None:
-        q = q.where(CI.content_type == content_type)
-    if subtype is not None:
-        q = q.where(CI.extracted["subtype"].astext == subtype)
-    if entity_type is not None and entity_id is not None:
-        sub = select(CE.content_id).where(CE.entity_type == entity_type, CE.entity_id == entity_id)
-        q = q.where(CI.id.in_(sub))
-    if content_status is not None:
-        q = q.where(UCS.status == content_status)
-    q = q.order_by(CI.published_at.desc(), CI.id.desc()).limit(limit).offset(offset)
-    rows = (await db.execute(q)).all()
-    emap, mmap = await _load_maps(db, [int(item.id) for item, _ in rows])
-    out = [
-        built
-        for item, state in rows
-        if (
-            built := _build_item(
-                item,
-                state,
-                emap.get(int(item.id), []),
-                mmap.get(int(item.id), []),
-                include_ineffective=include_ineffective,
-            )
-        )
-        is not None
-    ]
-    return out
+    uid = _require_uid(user)
+    feed = await content_service.query_content_feed(
+        db,
+        uid,
+        content_type=content_type,
+        subtype=subtype,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        symbol=symbol,
+        content_status=content_status,
+        watchlist_only=watchlist_only,
+        impact=impact,
+        window=window,
+        q_text=q,
+        sort=sort,
+        include_ineffective=include_ineffective,
+        limit=limit,
+        offset=offset,
+    )
+    return feed.items
+
+
+@router.get("/feed", response_model=ContentFeedOut)
+async def get_content_feed(
+    db: DbDep,
+    user: CurrentUserDep,
+    content_type: Annotated[str | None, Query(max_length=24)] = None,
+    content_types: Annotated[str | None, Query(max_length=120)] = None,
+    subtype: Annotated[str | None, Query(max_length=64)] = None,
+    entity_type: Annotated[str | None, Query(max_length=24)] = None,
+    entity_id: Annotated[str | None, Query(max_length=64)] = None,
+    symbol: Annotated[str | None, Query(max_length=16)] = None,
+    content_status: Annotated[ContentStatusFilter | None, Query(alias="status")] = None,
+    watchlist_only: bool = False,
+    impact: ImpactLevel | None = None,
+    window: WindowFilter | None = None,
+    q: Annotated[str | None, Query(max_length=80)] = None,
+    sort: SortMode = "priority",
+    include_ineffective: bool = False,
+    limit: Lim100 = 30,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ContentFeedOut:
+    if (entity_type is None) != (entity_id is None):
+        raise HTTPException(422, "entity_type 与 entity_id 必须成对提供（只给一个无法定位实体）")
+    uid = _require_uid(user)
+    types_list = (
+        [t.strip() for t in content_types.split(",") if t.strip()] if content_types else None
+    )
+    return await content_service.query_content_feed(
+        db,
+        uid,
+        content_type=content_type,
+        content_types=types_list,
+        subtype=subtype,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        symbol=symbol,
+        content_status=content_status,
+        watchlist_only=watchlist_only,
+        impact=impact,
+        window=window,
+        q_text=q,
+        sort=sort,
+        include_ineffective=include_ineffective,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/nav-summary", response_model=ContentNavSummaryOut)
+async def get_nav_summary(db: DbDep, user: CurrentUserDep) -> ContentNavSummaryOut:
+    return await content_service.get_nav_summary(db, _require_uid(user))
+
+
+@router.get("/brief", response_model=ContentBriefOut)
+async def get_content_brief(db: DbDep, user: CurrentUserDep) -> ContentBriefOut:
+    return await content_service.get_brief(db, _require_uid(user))
+
+
+@router.post("/batch-state", response_model=ContentBatchStateOut)
+async def batch_update_content_state(
+    payload: ContentBatchStateIn, db: DbDep, user: CurrentUserDep
+) -> ContentBatchStateOut:
+    uid = _require_uid(user)
+    updated = await content_service.batch_update_state(db, uid, payload.ids, payload.status)
+    return ContentBatchStateOut(updated=updated, status=payload.status)
+
+
+@router.get("/market/dragon-tiger", response_model=NewsDragonTigerBoardOut)
+async def get_news_dragon_tiger(
+    db: DbDep,
+    user: CurrentUserDep,
+    date_str: Annotated[str | None, Query(alias="date")] = None,
+    watchlist_only: bool = False,
+    direction: Literal["all", "net_buy", "net_sell"] = "all",
+    q: Annotated[str | None, Query(max_length=64)] = None,
+    limit: Lim100 = 100,
+) -> NewsDragonTigerBoardOut:
+    return await news_boards_service.get_news_dragon_tiger_board(
+        db,
+        _require_uid(user),
+        trade_date=_parse_trade_date(date_str),
+        watchlist_only=watchlist_only,
+        q_text=q,
+        direction=direction,
+        limit=limit,
+    )
+
+
+@router.get("/market/block-trades", response_model=NewsBlockTradeBoardOut)
+async def get_news_block_trades(
+    db: DbDep,
+    user: CurrentUserDep,
+    date_str: Annotated[str | None, Query(alias="date")] = None,
+    watchlist_only: bool = False,
+    signal: Literal["all", "high_discount", "premium", "inst_buyer"] = "all",
+    q: Annotated[str | None, Query(max_length=64)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 120,
+) -> NewsBlockTradeBoardOut:
+    return await news_boards_service.get_news_block_trades_board(
+        db,
+        _require_uid(user),
+        trade_date=_parse_trade_date(date_str),
+        watchlist_only=watchlist_only,
+        q_text=q,
+        signal_filter=signal,
+        limit=limit,
+    )
 
 
 @router.get("/{content_id}", response_model=ContentItemOut)
-async def get_content(content_id: int, db: DbDep, user: OptionalUserDep) -> ContentItemOut:
-    item = (await db.execute(select(CI).where(CI.id == content_id))).scalar_one_or_none()
-    if item is None:
+async def get_content(content_id: int, db: DbDep, user: CurrentUserDep) -> ContentItemOut:
+    built = await content_service.get_content_item(db, _require_uid(user), content_id)
+    if built is None:
         raise HTTPException(404, f"内容不存在：{content_id}")
-    uid = _user_id(user)
-    row = await content_repo.get_user_state(db, uid, content_id) if uid is not None else None
-    emap, mmap = await _load_maps(db, [content_id])
-    built = _build_item(
-        item, row.status if row else None, emap.get(content_id, []), mmap.get(content_id, [])
-    )
-    assert built is not None
     return built
+
+
+@router.get("/{content_id}/context", response_model=ContentContextOut)
+async def get_content_context(
+    content_id: int, db: DbDep, user: CurrentUserDep
+) -> ContentContextOut:
+    ctx = await content_service.get_content_context(db, _require_uid(user), content_id)
+    if ctx is None:
+        raise HTTPException(404, f"内容不存在：{content_id}")
+    return ctx
 
 
 @router.patch("/{content_id}/state")
 async def patch_content_state(
-    content_id: int, payload: ContentStateIn, db: DbDep, user: OptionalUserDep
+    content_id: int, payload: ContentStateIn, db: DbDep, user: CurrentUserDep
 ) -> dict[str, str]:
-    if (uid := _user_id(user)) is None:
-        raise HTTPException(401, "标记内容状态需要登录")
-    if (await db.execute(select(CI.id).where(CI.id == content_id))).scalar_one_or_none() is None:
+    uid = _require_uid(user)
+    if (
+        await db.execute(select(ContentItem.id).where(ContentItem.id == content_id))
+    ).scalar_one_or_none() is None:
         raise HTTPException(404, f"内容不存在：{content_id}")
     await content_repo.upsert_user_state(db, uid, content_id, payload.status, payload.note)
     return {"status": payload.status}

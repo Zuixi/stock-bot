@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createGate, FRONTEND_ROOT as root, walkFiles } from "./lib/source-scan.mjs";
 
-const { ROUTES, NAV_ROOTS, MARKET_MODULE_TREE, getPageRoutes, getRedirectRoutes, getPlaceholderRoutes, getRoutePaths } =
+const { ROUTES, NAV_ROOTS, MARKET_MODULE_TREE, NEWS_MODULE_TREE, getPageRoutes, getRedirectRoutes, getPlaceholderRoutes, getRoutePaths } =
   await import(pathToFileURL(join(root, "src/app/router/route-manifest.ts")).href);
 
 const declaredRoutes = ROUTES;
@@ -34,6 +34,8 @@ const NEW_S1_ROUTES = [
   "/market/global", "/market/industry/:level1Code/:level2Code/:level3Code", "/market/heatmap",
   "/market/data-sources", "/market/sentiment/:metric", "/market/rankings/:key",
   "/market/regulatory", "/admin/users", "/change-password", "/watchlist",
+  "/news/announcements", "/news/policy", "/news/research", "/news/flash",
+  "/news/dragon-tiger", "/news/block-trades",
 ];
 const PLACEHOLDER_CONTRACT = ["/company", "/macro", "/valuegraph", "/strategy", "/risk", "/trade", "/search"];
 const ALLOWED_EXTRA = [
@@ -87,6 +89,7 @@ const collectTreePaths = (nodes) => {
   }
 };
 collectTreePaths(MARKET_MODULE_TREE);
+collectTreePaths(NEWS_MODULE_TREE);
 const treeMissing = treePaths.filter((path) => !targetResolves(path, declaredPaths));
 if (!treePaths.length) fail("MARKET_MODULE_TREE 为空（/market 左树必须有目的地）");
 else check(!treeMissing.length, `模块树 ${treePaths.length} 个叶子 path 全部命中已声明路由`, `模块树存在未声明路由（假链接）：${treeMissing.join("、")}`);
