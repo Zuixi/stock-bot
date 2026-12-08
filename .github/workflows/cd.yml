@@ -21,7 +21,7 @@ jobs:
     name: Build & Push Docker Images
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
 
     steps:
@@ -148,3 +148,17 @@ jobs:
             BUILD_DATE=${{ github.event.head_commit.timestamp || github.run_started_at }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Assemble standalone tarball (tag releases only)
+        # 免 clone 本地部署包：仓库最小子集 + 预写 IMAGE_TAG 的 .env（见 scripts/make_standalone_release.sh 头注）
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: bash scripts/make_standalone_release.sh "${GITHUB_REF_NAME#v}"
+
+      - name: Attach standalone tarball to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          # 必须带上 .sha256：下载方（尤其走第三方镜像代理时）靠它验完整性与来源
+          files: |
+            dist/stock-bot-standalone-*.tar.gz
+            dist/stock-bot-standalone-*.tar.gz.sha256

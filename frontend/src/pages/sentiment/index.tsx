@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchMetricLatest, type MetricLatest } from "@/shared/api/industryResearch";
+import { fetchMetricLatest, fetchMetricSeries, type MetricLatest } from "@/shared/api/industryResearch";
 import { fetchSentimentTrends } from "@/shared/api/limitUp";
 import { formatCnDate } from "@/shared/ui";
 import {
-  CompositeHero, SENTIMENT_GROUPS, SENTIMENT_METRIC_KEYS,
+  CompositeHero, CompositeTrendChart, SENTIMENT_GROUPS, SENTIMENT_METRIC_KEYS,
   SentimentModuleIndex, SentimentModulePanel, fetchSentimentComposite, type SentimentComposite,
 } from "@/features/sentiment";
 import "@/features/sentiment/sentiment.css";
@@ -46,6 +46,16 @@ export default function SentimentPage() {
     queryKey: ["sentiment", "trends", 250], queryFn: () => fetchSentimentTrends(250),
     staleTime: 5 * 60_000, refetchOnWindowFocus: true,
   });
+  // hero 下方的走势图：S1.2 通用读面读 composite 的日频序列（写面模块声明的官方读路，
+  // Redis 缓存）。窗口取 1y（≈ 240 个交易日）：普通用户要的是"这一年情绪怎么走"，
+  // 更长的窗口交给 /market-sentiment-metric 详情页的 dataZoom。
+  const compositeSeriesQuery = useQuery({
+    queryKey: ["sentiment", "composite-series", "market", "market_sentiment_composite", "1y"],
+    queryFn: () => fetchMetricSeries("market", "market_sentiment_composite", "1y"),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: true,
+  });
+
 
   const compositeAsOf = compositeQuery.data?.asOf ?? null;
   const lastAsOfRef = useRef<string | null>(null);
@@ -55,6 +65,7 @@ export default function SentimentPage() {
     if (prev !== null && compositeAsOf !== null && prev !== compositeAsOf) {
       void queryClient.invalidateQueries({ queryKey: ["sentiment", "metrics"] });
       void queryClient.invalidateQueries({ queryKey: ["sentiment", "trends"] });
+      void queryClient.invalidateQueries({ queryKey: ["sentiment", "composite-series"] });
     }
   }, [compositeAsOf, queryClient]);
 
@@ -79,6 +90,7 @@ export default function SentimentPage() {
           <section className="sent-group" id={`sentiment-group-${group.key}`} key={group.key}>
             <h2 className="sent-group__label">{group.label}</h2>
             {group.key === "result" && <CompositeHero data={compositeQuery.data} isLoading={compositeQuery.isLoading} isError={compositeQuery.isError} />}
+            {group.key === "result" && <CompositeTrendChart data={compositeSeriesQuery.data} isLoading={compositeSeriesQuery.isPending} isError={compositeSeriesQuery.isError} />}
             {group.modules.filter((m) => !m.hero).map((m) => (
               <SentimentModulePanel key={m.key} module={m} metrics={metricsByKey} metricsPending={metricsQuery.isPending} trends={trendsQuery.data} />
             ))}

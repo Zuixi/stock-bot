@@ -20,6 +20,39 @@
 - 变异检查：临时把 `covered = sealed | present` 改回 `sealed`，事故重放与既有单测均转红，
   证明测试确实钉住本次回归（非恰好通过）。
 
+## 2026-12-03 - fix: 生命周期/自选读面缺值语义 + 部署安全（WIP review 收敛）
+
+- **自选盘中态（混合帧）**：`_overlay_intraday` 改为**逐项重算**——今日池中缺席的昨日涨停必须显式
+  落为 `dropped / streak=0 / changed=dropped`，不得残留 `limit_up`；池可用时 `as_of` 统一为今日。
+  episode 切段窗口改用**市场交易日** `trade_dates`（此前由"自选过滤后的事实日"推导：末/中间缺事实
+  会把 `age` 算成 0（假的 still_hot）、把断开的轮次并成一轮）。
+- **次日表现（P3）**：溢价改按复权价（`close/next_open/next_close × adj_factor`）计算，除权日不再
+  伪造溢价；次日事实**整日缺失** → `next_is_lu=None`（不可观测）且 `degraded_reason=facts_gap`，
+  `promotion_rate` 分母只含可观测样本——"没涨停"与"没入库"必须可区分；**次日已入库但该股无事实行**
+  仍按 `False`（没涨停）计，否则晋级率只剩"次日又涨停"的样本 → 恒 100%。`days` 用 `IntEnum`
+  固定档位（30/45/60/90/120/250），防任意取值把缓存键打爆；**不能用 `Literal[int]`**——
+  pydantic v2 不把 query string `"45"` 强转成 int 再匹配 Literal，实测所有显式 `?days=` 都 422
+  （已补 TestClient 契约测试）。lifecycle `days` 同步枚举为 15/30/45/60/90。
+- **前端"缺失 ≠ 0"**：`MoversPanel` 总数与 chips、`HeatStockMatrix` 口径样本、`PremiumStatsPanel`
+  区间在未加载时不再渲染 0；跌停方向停掉涨停侧热力轮询；补 `facts_gap` 警告。`/market` 切分区后
+  `Content` 滚动容器回到顶部（原先 e2e 只量 `window.scrollY`，app-shell 后恒 0 = 空转，现改为
+  先滚到深处再点 tab、量 `Content.scrollTop`）。
+- **门禁**：`check:routes` 新增 `MARKET_MODULE_TREE` 叶子校验（每个 path 必须命中已声明路由），
+  修掉旧路由表计数（15→14）与 summary 硬编码。
+- **部署安全**：ghcr overlay 网关只绑 `127.0.0.1`；`ADMIN_BOOTSTRAP_PASSWORD` 改为**必填**
+  （compose 缺省直接报错），删除 `admin123!` 默认口令；standalone 包生成 `.env` 留空待填；
+  Release 附带 `.sha256`（部署包下载后先校验，替代不可信的第三方代理）；文档补 Compose ≥2.24、
+  忘记密码的整库清空警告。
+- **测试**：`test_watchlist_market_service` +2（市场交易日切段、盘中逐项重算）、
+  `test_premium_stats` +3（不可观测次日不进分母、facts_gap、次日已入库的 SQL NULL = 未晋级），
+  新增 `test_limit_down_facts`(7) 与 `test_lifecycle_api_contract`(3，query string 档位契约)；
+  后端相关 7 文件 **123 passed**；`check:routes` / `tsc --noEmit` 绿。
+- **真库实测（2026-12-03，重建 backend 镜像后）**：`backfill_limit_down.py` 全量回补 277 个交易日 /
+  15,968 行；逐日 `count(is_dt)` 与 `market_sentiment_daily.dt_count` **277 天 0 偏差**；
+  `/lifecycle?direction=down&days=45` 返回 839 轮、`/movers` 跌停 26 只；`/premium-stats?days=120`
+  样本 9,626、晋级率 0.20（不再恒 100%）、早盘 1 板 498 样本/26.1% 晋级。
+- 涉及模块：backend/app/{services/watchlist_market_service.py, services/premium_stats_service.py, repositories/limit_up_repo.py, schemas/{watchlist,lifecycle}.py, api/v1/lifecycle.py}, backend/tests/*, frontend/src/{features/market/lifecycle, shared/api, pages/market}, frontend/scripts/check-routes.mjs, docker-compose.ghcr.yml, scripts/make_standalone_release.sh, .github/workflows/cd.yml, docs/deployment/*, plans/*, docs/Changelog.md
+
 ## 2026-12-02 - fix(reconcile): batch 域覆盖以 DB 行数为权威
 
 - **假 stale 根因**：`share_float` / `repurchase` / `northbound` / `market_moneyflow` /
@@ -28,6 +61,243 @@
 - **修复**：新增 `_present_days`（batch 域 → 模型/业务日期列）；覆盖 = 已封存 ∪ DB 有行。
   已入库的日子不再计入 `missing_days`、不重复外呼，`latest_in_db` 回到真实数据日。
 - **门禁**：`test_every_batch_domain_has_a_presence_source` 钉住新增 batch 域必须登记行来源。
+
+## 2026-11-18 - fix(front): 非市场页右侧死白——滚动容器永远满宽，1400 阅读列移入内层包装
+
+- **问题（owner 实测 /news、/sentiment 等）**：app-shell 改造把 `maxWidth:1400` 留在了 `Content` 本体，而 Content 已是**滚动容器**——非市场页的滚动容器被截到 1400 宽（`margin:0 auto` 又在改造中被吞），宽屏上容器右侧全是不参与滚动的死白、滚动条悬在 1400 处而非窗口右缘
+- **修复**：`Content` 恒 `width:100%`（滚动条钉窗口右缘）；非市场页的 **1400 上限 + 居中移到内层 `<div>` 包装**（长文阅读列语义不变，对称留白），市场页无包装直接铺满
+- **实测（1920，登录态 /news）**：滚动容器 1920 满宽，内容列 260|1400|260 对称居中，滚动发生在 Content 内（`scrollOnContent=true`）；e2e 回归 **87 passed**（newsAnnouncements / newsResearch / sentiment / marketSubnavWatchlist / responsive / marketLayout）
+- 涉及模块：frontend/src/app/layouts/MainLayout.tsx, docs/Changelog.md
+
+## 2026-11-18 - fix(front): app-shell 重构——滚动只发生在 main panel（Flexbox + 视口高度）
+
+- **问题（owner 诊断）**：主内容区滚动时侧栏跟着滚——**布局滚动上下文失控**（滚动发生在 body 层，侧栏/Sticky 治标）；业界最佳实践 = Flexbox + 视口高度
+- **重构（`MainLayout` + `ModuleSideNav`）**：根 `height:100dvh + overflow:hidden`（body 永不滚）；Header 固定高（摘掉 sticky，no-op 化）；行区 `flex:1 + minHeight:0 + overflow:hidden`；**`Content` 成为唯一滚动容器**（`overflowY:auto + minWidth:0 + overscrollBehavior:contain + overflowAnchor:none`——关掉 Chrome 滚动锚定，异步变高不再自调 scrollTop）；页脚移入滚动流末尾（app-shell 惯例）；侧栏因此天然钉死（不在任何滚动上下文），删除上一轮的 sticky/显式高度/alignSelf 补丁
+- **实测（1920×1000 长页）**：滚动前后侧栏 rect 恒为 top:64/height:936/bottom:1000（纹丝不动，连 sticky 方案页尾上抬 65px 也没有）；`bodyScrolls=false`；Content 自身滚动 ✓
+- **连带修复三个「body 滚动世界」假设的 e2e**：① `marketLayout.rowBottoms` 视口坐标在点击自动滚动后整体位移（977→938 假"变矮"）→ 改 `rect.bottom + window.scrollY + Content.scrollTop` 滚动无关内容坐标；② `marketPanorama` 等 `document.body.scrollHeight > 1200` 永假 → 改量 Content（回退 body）；③ `conceptBoard` 的 `getByText("板内涨停")` 与趋势卡新文案「板内涨停家数…」子串双命中 → 趋势卡改「涨停家数走势」避让
+- **验证**：tsc ✓；受影响九个 spec 全量 **97 passed**（marketSubnavWatchlist / marketLayout / responsive / conceptBoard / nav / navigation / userIsolation / marketPanorama / marketRegulatory）
+- 涉及模块：frontend/src/app/layouts/MainLayout.tsx, frontend/src/features/nav/ModuleSideNav.tsx, frontend/src/features/market/components/BoardTrendCard.tsx, frontend/e2e/{marketLayout,marketPanorama,conceptBoard}.spec.ts, docs/Changelog.md
+
+## 2026-11-18 - fix(front): 模块侧栏钉住并铺满视口剩余高（sticky + alignSelf 摘出 flex 拉伸）
+
+- **问题（owner 实看）**：侧栏是**自然高度**（只有菜单那么高，不满屏）且**随内容列一起滚走**——不像主流 sidebar + main panel
+- **修复**（`ModuleSideNav`）：`position:sticky; top:64; height:calc(100vh-64px)` 铺满顶栏以下整列；配 `alignSelf:flex-start` 把这一列从 flex 行的 cross-stretch 摘出——Phase 1 记载的「sticky+显式高度会把 `Content`(flex:auto) 拉到等高、短页凭空多一屏滚动」陷阱正是**缺 alignSelf** 的写法，本次带齐并改写注释；菜单超高自滚（`overscrollBehavior:contain` 防滚动链穿透）
+- **实测（1920×1000，/market/hot-sectors/industry 长页）**：侧栏 64→1000（高 936 = 视口−顶栏），滚到页底仍钉住（仅最后 ~65px 随行容器收尾上抬，标准 sticky 行为）；e2e 回归 55 passed（新用例 + responsive 四档）
+- 涉及模块：frontend/src/features/nav/ModuleSideNav.tsx, docs/Changelog.md
+
+## 2026-11-18 - fix(front): main panel 铺满——有模块树的页面撤掉 1400 居中列（owner 实看反馈）
+
+- **问题**：`Content` 的 `maxWidth:1400 + margin:0 auto` 让 `/market/**` 在宽屏上内容列居中悬浮（1920 屏：240 侧栏 + 1680 可用宽里塞 1400，两侧各空 ~140px），配合页内 Card 边框呈现为"中间一张卡"——owner 判丑，要求主流 sidebar + main panel 形态（内容直接铺满）
+- **修复**：`MainLayout` 的 `Content` 按条件取宽——`moduleTree.length > 0`（即 `/market/**`，单一真相在 moduleTree）→ `width:100%` 铺满（padding 收窄为 16/20）；无树页面（个股详情等长文）**维持 1400 上限居中**，阅读行宽不受波及
+- 涉及模块：frontend/src/app/layouts/MainLayout.tsx, docs/Changelog.md
+
+## 2026-11-18 - feat(front): 市场模块左树 + 自选两级 surface 落地（pi 并行开发，零后端）
+
+- **执行模式**：supervising-pi-worker——基线契约（route-manifest/route-elements/watchlist 页）由主代理铺设，3 个 pi worker 隔离 worktree 并行（T-A 布局+抽屉+UserMenu / T-C 板块中心+趋势卡 / T-D 契约同步），Iron Law 验收（exit=0、files 零越界零碰撞、主仓亲跑全部门禁）
+- **落地**：① `/market/**` 模块左树（`MARKET_MODULE_TREE` 落 route-manifest，8 目的地；三档响应式 ≥1600 展开 / 992–1600 图标档 / <992 不渲染——1280 阈值被 `/market/global` 内容最小宽 1182px 的实测推翻，展开档上调至 xxl）；深链命中叶子经 `defaultOpenKeys`（祖先链计算）默认展开 ② hot-sectors 页升格「板块中心」（路由不动，Ruling 30） ③ 概念详情页新增「板块趋势」卡：消费既有 `GET /market/sector-trends?dimension=concept`（60 日×Top-50），窗口三件套/缺日/PIT 口径如实披露，Top-50 外诚实空态，涨停家数 sparkline 缺日断开不按 0 补 ④ 自选两级：顶栏★抽屉（IA §3 兑现，角标 `enabled:isAuthenticated` 防 401 噪音）+ `/watchlist` 独立工作台页（清单+体检卡+标签速览；`/me?tab=watchlist` 同面板保留，Ruling 31）+ UserMenu「我的工作台」
+- **契约同轮同步**：redirect 8→7（`/watchlist` 升回真页面）四处——route-manifest / check-routes.mjs（REDIRECTS、NEW_S1_ROUTES 9→10、FORBIDDEN_LITERALS 移除 /watchlist）/ IA §4（旧表 15→14、净效果块 `1+2+2+2=7`、S1.x 登记 10 条）/ ARCHITECTURE §6；features.md 两行更新
+- **验证**：check:routes 89 PASS / tsc / build / doc_gate 13/13 / slop 0；新 e2e `marketSubnavWatchlist.spec.ts` 7 passed（树/深链高亮/抽屉/守卫/登录态三件/UserMenu/三档形态）；邻域回归 nav+navigation+marketLayout+conceptBoard+placeholder+responsive 63 passed、userIsolation 2 passed（补 tags+triage mock：`/watchlist` 页新增读面未 mock 会经真实网关 401 触发全局登出）；浏览器实测趋势卡真数据（BK1716：连续上榜/净流入/龙头更替/窗口 8/47/缺日 39）
+- 涉及模块：frontend/src/app/{router,layouts}, frontend/src/pages/{watchlist,market-hot-sectors,market-concept}, frontend/src/features/{watchlist,market,auth}, frontend/src/shared/api/sectorTrends.ts(新增), frontend/scripts/check-routes.mjs, frontend/e2e/{marketSubnavWatchlist.spec.ts(新增), userIsolation.spec.ts}, docs/{design/ia-*, design/market-module-tree-*, architecture/frontend/ARCHITECTURE, features, Changelog}, plans/2026-11-18-market-module-tree-and-watchlist-page.md
+
+## 2026-11-18 - docs(design): 市场模块树与自选两级 surface 设计拍板（概念板块一等浏览面）
+
+- **核查修正前提**：用户报告「概念无独立 page / 自选无独立页面」——概念榜（`/market/hot-sectors/:category`）与详情页（`/market/concept/:boardCode`）**已存在**且数据面齐（`/api/v1/concepts` 已含涨跌家数/领涨股/主力净额），真缺口是导航层无"家"（`/market` 8 个子页只靠页内散链）；自选则确实无独立 surface（IA §3 规划的顶栏★自选抽屉从未实现、`UserMenu` 无 `/me` 入口）
+- **owner 拍板方案 A**：① `/market/**` 启用 IA §5.1 第三层**模块左树**（8 目的地，payload 落 `route-manifest.ts` 遵守 `features/nav` 零业务知识门禁）；② hot-sectors 页原地升格「板块中心」（路由/语义不动，Ruling 30）；③ 概念详情页加板块趋势卡（消费既有 `GET /market/sector-trends?dimension=concept`，零后端）；④ 自选两级化：顶栏★自选抽屉 + `/watchlist` 从 redirect 升为独立工作台页（`/me?tab=watchlist` 逐字不变，Ruling 31）
+- **契约联动已列清单**（`check:routes` 断言 8/8b/9 联动）：redirect 8→7、IA §4 净效果块算术 `1+2+2+3=8`→`1+2+2+2=7`、S1.x 登记表 9→10、ARCHITECTURE §6 行改写、`FORBIDDEN_LITERALS` 移除 `/watchlist`
+- 涉及模块：docs/design/market-module-tree-and-watchlist-page.md(新增), docs/Changelog.md
+
+## 2026-11-16 - feat(deploy): 免 clone 本地部署包（standalone tarball 挂 GitHub Release）
+
+解决「用户不下载源码就无法起栈」：overlay 依赖 base compose、`gateway/` 配置与 SwClass
+XLS 的 bind mount，三者都在仓库树里。方案取**打包不取生成**——tarball = 仓库最小子集
+原样拷贝（零变换，无第二份会漂移的 compose 源）：
+
+- **`scripts/make_standalone_release.sh <X.Y.Z>`**：组装 `dist/stock-bot-standalone-X.Y.Z.tar.gz`
+  （496KB）＝compose 两件套 + gateway 配置 + SW 分类 XLS + `backend/.env.example` + `data/`
+  占位 + **预写 `IMAGE_TAG` 的 `.env`**。关键一步：overlay 在包内**改名
+  `docker-compose.override.yml`**——compose 自动叠加，用户裸跑 `docker compose` 即可（实测
+  原名 `docker-compose.ghcr.yml` 不会被自动加载，用户仍需 `-f` 两件套）
+- **`cd.yml`**：tag 发版追加两步——跑脚本 + `softprops/action-gh-release@v2` 挂产物；job 权限
+  `contents: read → write`
+- **可行性事实**：① backend 镜像已含 `data/sw_seed.sql`（`sw_industry_service.py` 的
+  优先级 1，XLS 只是首启 bootstrap 备源）；② 缺失的 build context 不影响部署包——实测
+  `docker compose pull` + `up -d --no-build` 对 `build: ./nonexistent-context` 照常工作
+  （hello-world 探针），镜像在场时 compose 不解析 context
+- **验证**：本地跑脚本出包 → 解压到 /tmp → 裸 `docker compose config`：gateway `9080→80`、
+  `bootstrap-admin` 在（auth-service 镜像）、应用镜像全 `ghcr.io/…:0.0.13`、15 服务；
+  `doc_gate.sh` 13/13 全绿
+- 涉及模块：scripts/make_standalone_release.sh, .github/workflows/cd.yml, docs/deployment/{first-run,index,production}.md
+
+## 2026-11-16 - docs(deploy): first-run 扩成双路线（A 免构建 ghcr / B 源码构建）
+
+- **A 路线成节**：前提（只要 Docker，无需 Node/Python；:9080 空闲）→ 浅克隆取 tag → `pull` + `up -d --no-build` → 首登 `admin / admin123!`（强制改密、`ADMIN_BOOTSTRAP_PASSWORD` 可覆盖）→ 可选 `TUSHARE_TOKEN`；排障与日常收进 A6（南大镜像站 retag、忘密只清 `stock_bot_wt_p7_auth_postgres_data` 卷重来、升级 = 切 tag 重拉）。原源码构建流程整体降级为「路线 B」，内容未动
+- **顺手修两处坏命令**：`curl localhost/api/v1/health` 的路由在**后端不存在**（`backend/app/main.py` 只有容器内 `:8000/health`，gateway 也不把 `/api` 前缀映到它）——`index.md` / `operations.md` 的自证命令改为 `docker exec backend_api` 容器内取 `/health`（version/commit 同源）
+- **验证**：`doc_gate.sh` 13/13 全绿（告警 0）；本轮纯文档，compose 配置未动
+- 涉及模块：docs/deployment/{first-run,index,operations}.md
+
+## 2026-11-16 - feat(deploy): 本地 ghcr overlay 改 :9080 并预置 admin 开箱账号
+
+`docker-compose.ghcr.yml`（本地/内网免构建形态）两个变更：
+
+- **端口 9080**：gateway 宿主机映射用 `!override` 整体替换 base 的 `80:80`（追加会变成两个映射抢同一宿主机端口，手法同 prod overlay 清空 caddy 前端口）——本地 80 常被其他服务占用，改开 http://localhost:9080
+- **预置账号**：新增一次性 `bootstrap-admin` 服务（复用 auth-service 镜像锚），auth 迁移 + redis 就绪后跑既有幂等 CLI 创建 `admin`，密码 `${ADMIN_BOOTSTRAP_PASSWORD:-admin123!}`（根 `.env` 可覆盖）。与 `cli.py`「绝不硬编码默认密码」原则的边界：密码不进代码，只作为**本地/内网专用** overlay 的 compose 插值默认值；首登仍强制改密，重跑只补挂角色、绝不重置密码
+- **验证**：`IMAGE_TAG=0.0.13 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml config` —— gateway 仅一条 `9080→80`（`!override` 生效无叠加）、bootstrap-admin 解析为 auth-service 镜像且 command/env/depends_on 齐全；`doc_gate.sh` 全绿（[5] 只读 base compose，9080 已同步登记进 index.md 权威表）
+- 涉及模块：docker-compose.ghcr.yml, docs/deployment/index.md
+
+## 2026-11-12 - feat(sentiment): 综合指数 hero 下方新增近一年走势折线
+
+`/sentiment` 的市场情绪综合指数 card 下方新增 `CompositeTrendChart`（平面面板、发丝分隔，
+**不是**卡片——批准稿「只有 hero 是卡片」仍成立）：让普通用户一眼看出情绪冷热的逐日起伏，
+而不只读到"今天 32.82 分 / 历史分位 10.3"。
+
+- **取数零后端改动**：走 S1.2 通用读面
+  `GET /api/v1/metrics/series?scope_key=market&metric_key=market_sentiment_composite&range=1y`
+  （composite 写面模块 `market_sentiment_composite_service` 自己声明的官方读路；registry 驱动 +
+  Redis 缓存，前端零统计）。图上末点与 hero 的 `asOf`/`value` 同一张 `industry_metrics` 表同源。
+  query 进 `composite.asOf` 变化的失效链（hero 前进 ⇒ 序列/模块/分位一起重取，不会"图是昨天"）。
+- **缺数纪律**：NULL 日（`below_publish_weight` / `insufficient_participants` / …）在主线上**留断点
+  不插值**（与写面"不删、不插值、不前向填充"同一条纪律）；面板头就地写明"断点 = 当日未发布，
+  不插值"；tooltip 对 NULL 日报 `missing_reason`（Ruling 61）——为此给
+  `industryResearch.ts` 的 `MetricSeriesPoint`/mapper 补上后端本就下发的 `missing_reason`/`coverage`。
+- **一眼读法**：末个有效点单独描点并标值（与 hero 大数字同源同值）；dataZoom（滚轮 + 滑块）可回看；
+  底部样本账本"窗口 N 个交易日 · 有效 n · 未发布 m"。
+- **诚实退化**：读失败 / 窗口空 / 全 NULL 一律文字说明，不画空图、不画假平线（与 hero 同款纪律）。
+- **e2e**：`sentiment.spec.ts` `mockStack` 增挂 series 路由；新增两例（canvas 渲染 + 断点/样本账本；
+  404 退化不画空图）。既有「端点未就绪（404）」一例补 mock series 路由——它不走 `mockStack`，
+  新增的 series 请求穿透到本机网关返回 401，`auth:unauthorized` 会把页面登出（实测该用例
+  因此转红后修复）。实测：`sentiment.spec.ts` 19 passed；`noRawIso`/`responsive`/`darkmode` 56 passed；
+  `check:design`/`check:chart-theme`/`check:data-display`（`CompositeTrendChart` 按门禁明示的
+  图表 formatter 例外登记基线）全绿。
+
+## 2026-11-12 - fix(market): 热度股点阵图恢复成「热度追踪」首卡，整行点击进个股详情
+
+上一条把「热度股追踪」降级成轮次抽屉里的一行 45 格窄条，用户实测后判定**比原点阵图差**：420px 抽屉里
+45 格必然横向滚动，一屏只看得到 6–7 天，且点个股只开抽屉、不再能进 `/company/:symbol`。本条回退该处置：
+
+- **矩阵回到分区首位**（`features/market/lifecycle/HeatStockMatrix.tsx/.css`，从短线情绪分区时代的源码
+  原样恢复）：`?tab=lifecycle` 自上而下 = 热度股追踪 → 今日异动流 → 生命周期 → 次日表现 → 我的关注。
+  只删了卡内自指链接「热度追踪 →」（卡就在该 Tab 里）与对应 CSS 规则，其余版式/读法控件/降级提示不变。
+- **整行可点 → `/company/:symbol`**（行内名称仍是真 `<Link>`，中键新开/右键复制地址照旧；行点击对
+  `a`/`button` 让行）。
+- **抽屉里的单股矩阵删除**（`EpisodeDrawer` 只留本轮关键字段）：同一事实不再有两处不同尺度的读法。
+  `EpisodeDrawer.css`（整文件只有 `.episode-matrix*`）随之删除，`LifecycleTable.css` 里只服务该小节的
+  `.lifecycle-drawer__section*` 一并删除。
+- **数据接线在分区级**：`useQuery(["market","limit-up-stock-history",days,minStreak])`，
+  `staleTime/refetchInterval 5min` + `placeholderData: keepPreviousData`（切换 10D/20D/… 不闪空表），
+  默认 `20D / ≥2板` 与迁移前一致。跌停方向不渲染本卡（端点只有涨停侧事实），与次日表现/我的关注同一处置。
+- **e2e**：`lifecycle.spec.ts` 新增两例（四种状态可读 + 整行点击跳 `/company/603366`；缺口给警告而非空态），
+  抽屉用例改为只验字段并负向断言 `episode-matrix` 计数 0；「切到跌停」补 `heat-stock-matrix` 计数 0。
+  `routeLifecycle` 必须 mock `stock-history`——首卡在页面加载即请求它。
+  实测：`lifecycle.spec.ts` 8 passed；`responsive.spec.ts -g lifecycle` 2 passed（真实 20 列数据下
+  390px 无页面横向溢出，`documentElement.scrollWidth 390 == innerWidth`）。
+
+## 2026-11-12 - refactor(market): 行情中心改工作台（分区真过滤）+ 情绪卡合并 + 热度矩阵迁入轮次抽屉
+
+`/market` 从「六个分区同页堆叠、`?tab=` 只负责高亮滚动」改成「左侧分区导航 + 右侧只挂载当前分区」。
+
+- **真过滤**（`pages/market/index.tsx`）：1440×900 实测旧形态整页 **10,756px ≈ 12 屏 / 42 张卡同挂**、
+  首屏并发约 20 个请求。改后单分区 2–5 屏、请求数降到该分区自己的 2–6 个。契约不变：
+  `?tab=<key>` 仍是唯一真相（默认分区不写参数，`/market$` 语义保留），导航仍是 antd `Tabs`
+  （`role=tab` / `aria-selected` / `[data-testid="market-tabs"]`），窄屏退回顶部横向导航。
+  认不出的 `?tab=` 落回 `overview`，不渲染空白页。
+- **「情绪脉搏」+「情绪温度计」合并成 hero 卡「情绪脉冲」**：两者本来就是同一批口径的当日/趋势两视图，
+  拆两张卡等于两套卡头、两条 as_of、两个降级门禁。合并后 ≥1200px 左温度计 3fr / 右脉搏 2fr，窄屏单栏。
+  代价（已知并接受）：`data-testid` 随卡名变为 `section-情绪脉冲`。
+- **「热度股追踪」矩阵从短线情绪分区移入生命周期页的轮次抽屉**（`EpisodeDrawer`）：它与「生命周期」表是
+  同一能力的两个入口、各带一套读法控件（天数/阈值 vs 轮次切片），同一个事实能读出两种口径。
+  抽屉里只保留命中个股的一行（45 格横向滚动，不撑开 420px 抽屉），单元格语义仍是数字=连板高度 /
+  炸 / 断 / ·，并保留「空白不等于停牌」的图例。`HeatStockMatrix.tsx/.css` 及其导出删除。
+- **hero 宽屏横向溢出（实测抓出并修）**：脉搏本体的「236px 阶段 + 图表」两栏是独立成卡版式，
+  塞进 hero 右栏（~440px / 2fr）后 `pulse.scrollWidth 539 > 442`，把整页顶到
+  `documentElement.scrollWidth 1476 > 1440`（宽屏横向滚动条）。改为**只在 hero 容器内**单栏
+  （阶段在上、四个 small multiple 2×2 在下），不改独立卡；`e2e/responsive.spec.ts` 新增
+  `?tab=sentiment` @1280/@1440 门禁（390/768 的门禁结构上测不到只在宽屏出现的两栏）。
+- **轮次抽屉矩阵默认滚到最右**：45 格 × 26px = 1,170px 宽于 420px 抽屉，`scrollLeft = 0` 时
+  第一眼是 45 天前的一片「·」，本轮格子全在屏外。改为打开即滚到数据截至日（切票重滚），
+  `e2e/lifecycle.spec.ts` 断言 `scrollLeft == scrollWidth - clientWidth`。
+- **门禁与可读性补丁**：① `check:data-display` 棘轮被三个新文件顶红（`MoversPanel` / `PremiumStatsPanel` /
+  `WatchlistPanel` 手写 `toFixed`）→ 改走 `shared/ui` 的 `NumberText`（封单比 `x.x%`）与 `DeltaText`
+  （溢价 `+1.67%` / `−0.40%`，符号与配色统一）；② 次日表现矩阵的「样本少」徽标是绝对定位在右上角，
+  而格子只有 6px 上内边距 → 实测压在胜率数字上（`100%` 那格最明显），低样本格补 11px 上内边距，
+  正常格行高不变。
+- **e2e 修复（含一个真实踩坑）**：
+  - `marketLayout.spec.ts`：`SECTION_IDS` 补 `lifecycle` 且顺序 = 导航顺序；「板块主力资金流只在 A股全景」
+    的负向对照改成「先在全景数 1 张 + 克隆正对照，切走后为 0」——真过滤后切走即卸载，克隆必须放在切走前。
+  - `limitUpSentiment.spec.ts`：删除两条断言已删卡片的用例（能力断言已迁入 `lifecycle.spec.ts` 的抽屉用例），
+    去掉随之失效的 `stock-history` fixture 与降级文案的旧 testid。
+  - `lifecycle.spec.ts`：**mock 了会话就必须 mock 它带出来的所有鉴权端点**。`/api/v1/watchlists` 未 mock 时
+    打的是真实网关、假会话必然 401 → 全局 `auth:unauthorized` → `queryClient.clear()` 清空全部缓存 →
+    各卡重拉 → 再 401 → 清空循环；表现为「异动流永远停在骨架屏、0 只」，看似是别的卡的 bug。
+  - 抽屉矩阵与「切跌停」两例改成先 `waitForResponse` 再断言，骨架屏不再被当成数据。
+
+## 2026-11-12 - feat(sentiment): 涨停/跌停生命周期作战台（P1–P5）
+
+把「热度股追踪」从一张窗口快照矩阵升级成短线的**决策面**：默认落在今日异动流，配生命周期
+轮次、次日溢价概率、我的关注；跌停走同一套 episode 引擎。新增 `/market?tab=lifecycle`。
+
+- **P1 封板质量**：`limit_up_repo.list_limit_up_stock_facts_in_range` 投影加
+  `seal_time`/`seal_fund`/`break_count` + `circ_mv`（左连 `daily_basic_indicators`，单位万元）。
+  90 日窗口 14,039 行 / ~117ms；20 日 30ms。缺值三态在 UI 上区分：`待增强`（东财 EOD 未取到）/
+  `—`（历史缺失）/ 未封住。热度卡新增「今日最热 / 空间板」预设与整行跳个股。
+- **P2 生命周期**：`app/services/lifecycle_core.py`（纯函数：episode 折叠 / 年龄分桶 /
+  四种预设排序 / 今日异动分组），`GET /market/limit-up/lifecycle?days=15..90&sort=hot|space|fade|new
+  &stage=&min_boards=`，`GET /market/limit-up/movers`。口径：episode = 该股自己行情日的极大连续段；
+  `hot` 排序先看**今日阶段**（board→first→broken→dropped→silent）再看封板时间/封单强度；
+  `total` 先于 `limit` 截断。
+- **P3 次日溢价**：`premium_stats_service`（封板时间 5 桶 × 板高 4 桶 = 20 格 + overall，
+  `n<20` → `low_sample`），样本来自 `limit_up_repo.list_limit_up_fact_outcomes`（SQL 内用交易日
+  配对给「次日」，不猜日历），Redis 600s 读穿；`window.samples` 报**被采样**天数（不含多取的
+  那 1 天）。实测 120 日 9,662 样本：高开胜率 61.1%、平均开盘溢价 +1.67%、晋级率 19.2%；
+  早盘封板 vs 尾盘封板的次日溢价差 4 倍（+2.74% vs -0.08%，n=362/120）。
+- **P4 我的关注 + 盘中态**：复用既有 watchlists 表，新增 `GET /api/v1/watchlists/market-status`
+  （今日状态 / 异动 / 最近一轮 episode，登录态；`mode=intraday` 用东财涨停池覆写、
+  池不可用回落收盘并标 `intraday_fallback`）。`/movers?mode=intraday` 同为时点快照，
+  自曝 `source=eastmoney_intraday` + `degraded_reason=intraday_partial`（池无历史 →
+  `revived`/`dropped` 恒空，绝不猜）。
+- **P5 跌停生命周期**：新表 `market_limit_down_stock_daily`（迁移 `c1d2e3f4a5b7`，镜像涨停事实：
+  `is_dt/is_open(跌停打开)/prev_is_dt/streak`），`scripts/backfill_limit_down.py` 回补
+  2025-10-15→2026-11-11 共 **262 个交易日 / 14,918 行**；对账 `count(is_dt)` 与
+  `market_sentiment_daily.dt_count` **262 天 0 偏差**（共 6,437）。`direction=down` 走同一
+  `lifecycle_read_service`，字段映射 `is_dt→is_lu / is_open→is_zb / prev_is_dt→prev_is_lu`。
+- **前端**：新分区 `LifecycleSection`（`/market?tab=lifecycle`，tab 顺序移到短线情绪前）：
+  今日异动流（6 组 chips + 星标）/ 生命周期表（窗口·阶段·板数·预设排序 + 年龄分布条 + 轮次抽屉
+  与单股时间轴）/ 次日表现矩阵（小样本弱化并标 n）/ 我的关注（异动高亮、30s 刷新）。
+  跌停方向只渲染异动流+生命周期（另两块是涨停侧口径，不渲染空壳）。
+- **测试**：后端新增 `test_lifecycle_core`(24)/`test_premium_stats`(20)/
+  `test_limit_up_lifecycle_service`(38)/`test_limit_down_repo`(20)/
+  `test_watchlist_market_service`(11)/`test_limit_down_facts`(7)；前端 `e2e/lifecycle.spec.ts`
+  8 例（默认异动流与缺值三态、热度矩阵两种、生命周期表、抽屉、小样本、我的关注、跌停方向）
+  + 响应式门禁补 `tab=lifecycle` @390/@768。
+- **已知无关失败**：`tests/test_content_repo.py::test_list_content_items_filters_by_subtype`
+  依赖 dev 库当前内容行（真库用例，非 e2e 标记），与本改动无关。
+
+## 2026-11-11 - feat(sentiment): 短线热度股追踪（个股涨停事实 × 多日矩阵）
+
+- **回补**：`backend/scripts/backfill_market_history.py --domain limit_up_stocks` 跑满默认窗口
+  （2025-10-15 → 2026-11-10）：`written_days=241` / `rows=41,097` / `kept_realtime=20`；
+  事实表 `market_limit_up_stock_daily` 由 30 天 / 3,963 行 → **261 天 / 43,917 行**。
+  口径不变：`window_limits_complete` 守卫逐日复核，实时行（Ruling 18）不被改写；
+  `seal_time/seal_fund/break_count` 历史行保持 **NULL**（A 类，回补不追）。
+- **仓储**（`repositories/limit_up_repo.py`）：`latest_limit_up_stock_date`（事实表自身的
+  `as_of`）+ `list_limit_up_stock_facts_in_range`（窄投影 7 列，`LEFT JOIN stocks` +
+  `COALESCE(name, symbol)`：`stocks` 缺行只丢名字、不丢事实行）。不加索引——20 日窗口
+  2,776 行 / ~9ms，现有唯一键已服务日范围扫描。
+- **服务**（`services/limit_up_stock_history_service.py`，纯函数 + 装配）：`dates` **只含
+  实际有事实的交易日**，缺的日子进 `missing_dates` 且 `degraded_reason="facts_gap"`——
+  **不插全 `none` 的空列**（空列 = 假断言"那天没人涨停"）；`streak` 只在 `limit_up` 格有值
+  （缺失 ≠ 0）；`none` = 未上榜（≠ 停牌 ≠ 未涨停）。排序 `current_streak → max_streak →
+  boards → last_limit_up → symbol`。不缓存（缓存只会让回补后的结果延迟可见）。
+- **API**：`GET /api/v1/market/limit-up/stock-history?days=20&min_streak=2&limit=300`
+  （公开，与 `/market/**` 同姿态）。无数据回 **200 + `degraded_reason`**（不 404/500），
+  越界参数 422；`window.days` 是请求天数、`window.samples` 是实际天数，自描述不插值。
+- **前端**：`/market?tab=sentiment` 连板梯队下方新增「热度股追踪」卡——行=股票、列=交易日，
+  窗口 `10D/20D/30D/60D` × 阈值 `≥2板/≥1板/全部`；单元格是**可读文本**（数字=连板高度、
+  `炸`、`断`、`·`）+ 涨色 alpha 阶，不只靠颜色；图例写明「空白不等于停牌」。
+  该卡**不**随 `mode=close|intraday` 切换（日频事实只冻结收盘判定）。
+- **测试**：`tests/test_limit_up_stock_history.py`（14 例，纯函数/装配/路由，无 DB）+
+  `tests/test_limit_up_stock_history_db.py`（3 例，`-m e2e`，只读真库）；
+  `e2e/limitUpSentiment.spec.ts` 新增两例（四种状态渲染 / 缺口警告），并在 `beforeEach`
+  给默认 payload 避免新增 query 打活栈（同 new-stocks 的历史教训）。
 
 ## 2026-11-11 - feat(research): 券商研报结构化切片（Wave 2 Plan 2）
 

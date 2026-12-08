@@ -22,6 +22,7 @@ router.include_router(
 router.include_router(_m("clusters").router, prefix="/clusters", tags=["clusters"])
 router.include_router(_m("market").router, prefix="/market", tags=["market"])
 router.include_router(_m("market_data").router, prefix="/market", tags=["market-data"])
+router.include_router(_m("lifecycle").router, tags=["market-data"])
 router.include_router(_m("market_regime").router, prefix="/market", tags=["market"])
 router.include_router(_m("regulatory").router, prefix="/market", tags=["market"])
 router.include_router(_m("tasks").router, prefix="/tasks", tags=["tasks"])

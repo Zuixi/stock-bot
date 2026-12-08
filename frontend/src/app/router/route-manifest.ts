@@ -70,12 +70,12 @@ export const ROUTES: AppRoute[] = [
   { key: "trade", path: "/trade", kind: "page", component: "TradePage", isPlaceholder: true, parent: "main" },
   { key: "search", path: "/search", kind: "page", component: "SearchPage", isPlaceholder: true, parent: "main" },
   { key: "me", path: "/me", kind: "page", component: "MePage", requiresAuth: true, parent: "main" },
+  { key: "watchlist", path: "/watchlist", kind: "page", component: "WatchlistPage", requiresAuth: true, parent: "main" },
   { key: "legacy-market-category", path: "/market/category", kind: "redirect", redirectTo: "/market/industry", parent: "main" },
   { key: "legacy-index", path: "/index/:tsCode", kind: "redirect", redirectTo: "/market/index/:tsCode", parent: "main" },
   { key: "legacy-stock", path: "/stock/:symbol", kind: "redirect", redirectTo: "/company/:symbol", parent: "main" },
   { key: "legacy-research", path: "/research", kind: "redirect", redirectTo: "/industry", parent: "main" },
   { key: "legacy-research-industry", path: "/research/:industryKey", kind: "redirect", redirectTo: "/industry/:industryKey", parent: "main" },
-  { key: "legacy-watchlist", path: "/watchlist", kind: "redirect", redirectTo: "/me?tab=watchlist", parent: "main" },
   { key: "legacy-tags", path: "/tags", kind: "redirect", redirectTo: "/me?tab=tags", parent: "main" },
   { key: "legacy-tag-detail", path: "/tags/:tagName", kind: "redirect", redirectTo: "/me?tab=tags&name=:tagName", parent: "main" },
 ];
@@ -84,3 +84,22 @@ export const getPageRoutes = () => ROUTES.filter((r) => r.kind === "page");
 export const getRedirectRoutes = () => ROUTES.filter((r) => r.kind === "redirect");
 export const getPlaceholderRoutes = () => ROUTES.filter((r) => r.isPlaceholder);
 export const getRoutePaths = () => ROUTES.filter((r) => r.path).map((r) => r.path);
+
+export const MARKET_MODULE_TREE: NavNode[] = [
+  { key: "market-overview", title: "行情总览", path: "/market" },
+  { key: "market-industry-tree", title: "申万行业", path: "/market/industry" },
+  {
+    key: "market-boards",
+    title: "板块中心",
+    children: [
+      { key: "market-boards-industry", title: "行业板块", path: "/market/hot-sectors/industry" },
+      { key: "market-boards-concept", title: "概念板块", path: "/market/hot-sectors/concept" },
+      { key: "market-boards-region", title: "地域板块", path: "/market/hot-sectors/region" },
+    ],
+  },
+  { key: "market-heatmap-leaf", title: "热力图", path: "/market/heatmap" },
+  { key: "market-rankings-leaf", title: "A股排行", path: "/market/rankings/market_cap" },
+  { key: "market-regulatory-leaf", title: "监管雷达", path: "/market/regulatory" },
+  { key: "market-global-leaf", title: "全球市场", path: "/market/global" },
+  { key: "market-data-sources-leaf", title: "数据版图", path: "/market/data-sources" },
+];

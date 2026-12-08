@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 /**
  * 短线情绪 Tab E2E。契约（docs/design/limit-up-sentiment.md §5）：
@@ -119,8 +120,9 @@ test("限价缺失时显示原因而非空态", async ({ page }) => {
   await page.getByRole("tab", { name: "短线情绪" }).click();
   // **必须收进具体卡片**：给第五块面板也 mock 降级后，本分区里会有**两处**同款文案
   // （情绪温度计 + 次新股情绪）→ 裸 `getByText` 会 strict mode 崩（实测）。
+  // 2026-11-12：温度计与脉搏合并成 hero 卡「情绪脉冲」，testid 随之改名（`section-<title>`）。
   await expect(
-    page.getByTestId("section-情绪温度计").getByText(/涨跌停价尚未回补/)
+    page.getByTestId("section-情绪脉冲").getByText(/涨跌停价尚未回补/)
   ).toBeVisible();
   // P1-1 第二轮：本行**收进短线情绪分区**再数（断言没收窄语义，只是变精确）。
   // 页级 Tab 时代这里是全页 `getByText("暂无数据")` —— 当时除"指数总览"外只有本 Tab 的

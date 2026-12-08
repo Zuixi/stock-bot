@@ -1,15 +1,18 @@
-import { Layout, Typography } from "antd";
+import { Badge, Button, Grid, Layout, Typography } from "antd";
 import {
   BarChartOutlined, FundOutlined, ReadOutlined, BankOutlined, GlobalOutlined,
-  DashboardOutlined, DeploymentUnitOutlined, ExperimentOutlined, SafetyCertificateOutlined, SwapOutlined,
+  DashboardOutlined, DeploymentUnitOutlined, ExperimentOutlined, SafetyCertificateOutlined, StarOutlined, SwapOutlined,
 } from "@ant-design/icons";
-import { Outlet, useNavigate } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { SearchBar } from "@/features/search/components/SearchBar";
 import { UserMenu, useAuthStore } from "@/features/auth";
 import { ThemeToggle } from "@/shared/ui";
-import { ModuleSideNav, NavTree, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
-import { useCallback, useMemo, type ReactNode } from "react";
-import { NAV_ROOTS } from "@/app/router/route-manifest";
+import { ModuleSideNav, NavTree, matchActiveKey, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
+import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer";
+import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
+import { MARKET_MODULE_TREE, NAV_ROOTS } from "@/app/router/route-manifest";
 
 const { Header, Content, Footer } = Layout;
 
@@ -32,22 +35,59 @@ const TOP_NAV: NavItem[] = NAV_ROOTS.map((nav) => {
   return { nav: { key: nav.path, title: nav.title, path: nav.path }, visibility: presentation.visibility };
 });
 
-const MODULE_TREE: NavNode[] = [];
+const EMPTY_TREE: NavNode[] = [];
 
 export function MainLayout() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { hasPermission } = useAuthStore();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const screens = Grid.useBreakpoint();
 
   const visible = useCallback((v: NavVisibility) =>
     v.kind === "public" ? true : v.kind === "authenticated" ? isAuthenticated : hasPermission(v.permission),
   [hasPermission, isAuthenticated]);
 
   const navNodes = useMemo(() => TOP_NAV.filter((i) => visible(i.visibility)).map((i) => i.nav), [visible]);
+  const moduleTree = useMemo(
+    () => (location.pathname === "/market" || location.pathname.startsWith("/market/") ? MARKET_MODULE_TREE : EMPTY_TREE),
+    [location.pathname]
+  );
+
+  const moduleDefaultOpenKeys = useMemo(() => {
+    const activeKey = matchActiveKey(moduleTree, location.pathname);
+    if (!activeKey) return undefined;
+    const ancestors: string[] = [];
+    const walk = (list: NavNode[], trail: string[]): boolean =>
+      list.some((node) => {
+        if (node.key === activeKey) { ancestors.push(...trail); return true; }
+        return node.children?.length ? walk(node.children, [...trail, node.key]) : false;
+      });
+    return walk(moduleTree, []) && ancestors.length ? ancestors : undefined;
+  }, [moduleTree, location.pathname]);
+
+  const triageBadgeQuery = useQuery({
+    queryKey: ["triage"],
+    queryFn: fetchTriageBadge,
+    enabled: isAuthenticated,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const triageHits = triageHitCount(triageBadgeQuery.data);
+  const watchBtn = (
+    <Button
+      type="text"
+      icon={<StarOutlined />}
+      aria-label="我的自选"
+      data-testid="watchlist-drawer-trigger"
+      onClick={() => setDrawerOpen(true)}
+    />
+  );
 
   return (
-    <Layout style={{ minHeight: "100vh", background: "var(--bg-page)" }}>
-      <Header style={{ display: "flex", alignItems: "center", gap: 20, padding: "0 24px", borderBottom: "1px solid var(--border)", position: "sticky", top: 0, zIndex: 100, background: "var(--bg-panel)" }}>
+    <Layout style={{ height: "100dvh", background: "var(--bg-page)", overflow: "hidden" }}>
+      <Header style={{ display: "flex", alignItems: "center", gap: 20, padding: "0 24px", borderBottom: "1px solid var(--border)", zIndex: 100, background: "var(--bg-panel)" }}>
         <Typography.Title level={4} style={{ margin: 0, whiteSpace: "nowrap", color: "var(--accent)", cursor: "pointer" }} onClick={() => navigate("/market")}>
           StockBot
         </Typography.Title>
@@ -55,16 +95,24 @@ export function MainLayout() {
         <div data-testid="primary-nav" style={{ flex: "1 1 auto", minWidth: 0, display: "flex" }}>
           <NavTree nodes={navNodes} mode="horizontal" style={{ flex: 1, minWidth: 0, border: "none", background: "transparent", justifyContent: "flex-end" }} data-testid="top-nav" />
         </div>
+        {triageHits != null && triageHits > 0 ? <Badge count={triageHits} size="small">{watchBtn}</Badge> : watchBtn}
         <ThemeToggle />
         <UserMenu />
       </Header>
-      <Layout>
-        <ModuleSideNav nodes={MODULE_TREE} />
-        <Content style={{ padding: "16px 24px", maxWidth: 1400, width: "100%", margin: "0 auto" }}><Outlet /></Content>
+
+      <Layout style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+        {screens.lg ? <ModuleSideNav nodes={moduleTree} defaultOpenKeys={moduleDefaultOpenKeys} collapsed={!screens.xxl} /> : null}
+        <Content style={{ padding: moduleTree.length ? "16px 20px" : "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", overscrollBehavior: "contain", overflowAnchor: "none" }}>
+          <div style={moduleTree.length ? undefined : { maxWidth: 1400, margin: "0 auto" }}>
+            <Outlet />
+            <Footer style={{ textAlign: "center", color: "var(--text-secondary)", fontSize: 12 }}>
+              本站数据仅供参考，不构成投资建议。StockBot ©{new Date().getFullYear()}
+            </Footer>
+          </div>
+        </Content>
       </Layout>
-      <Footer style={{ textAlign: "center", color: "var(--text-secondary)", fontSize: 12 }}>
-        本站数据仅供参考，不构成投资建议。StockBot ©{new Date().getFullYear()}
-      </Footer>
+
+      <WatchlistDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </Layout>
   );
 }

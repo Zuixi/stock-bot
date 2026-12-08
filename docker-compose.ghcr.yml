@@ -1,0 +1,60 @@
+# 只拉 ghcr.io 发布镜像，**不本地构建**（换机器 / 没有 npm·uv 构建链时用）。
+#
+#   IMAGE_TAG=0.0.13 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
+#   IMAGE_TAG=0.0.13 docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
+#
+# 与 docker-compose.prod.yml 的区别：**不加 Caddy/TLS、不加内存上限**，
+# gateway 改占宿主机 :9080（本地/内网直开 http://localhost:9080，避开常被占用的 80）；
+# 基建镜像（postgres/redis/rabbitmq/traefik）沿用 docker-compose.yml 的固定源，不在此重复声明。
+# 前端也从镜像里拿（`target: runtime` 已含 dist/），本机无需 `npm ci && npm run build`。
+# 镜像名与 tag 规则见 .github/workflows/cd.yml（tag 打在 origin/main 的 `vX.Y.Z` → 镜像 tag `X.Y.Z`）。
+#
+# 本地管理员：一次性 bootstrap-admin 容器在 auth 迁移完成后创建 admin。
+# **必须**在根 .env 设置 ADMIN_BOOTSTRAP_PASSWORD（compose 缺省直接报错，仓库不提供
+# 默认弱口令）；首登仍强制改密。幂等：账号已存在时只补挂角色、绝不重置密码。
+# gateway 只绑 127.0.0.1（本机使用）；要内网访问请显式改成网卡 IP 并自行加防火墙。
+# 别把本文件当生产模板（生产用 docker-compose.prod.yml）。
+services:
+  gateway:
+    # !override 整体替换 base 的 ["80:80"]（Compose ≥2.24），追加会变成两个映射抢同一宿主机端口
+    #（与 docker-compose.prod.yml 清空 caddy 前端口的手法一致）。
+    ports: !override
+      - "127.0.0.1:9080:80"
+
+  migrate:
+    image: &backend "ghcr.io/zuixi/stock-bot/backend:${IMAGE_TAG:?set IMAGE_TAG (e.g. 0.0.13)}"
+  api:
+    image: *backend
+  worker:
+    image: *backend
+  scheduler:
+    image: *backend
+
+  migrate-auth:
+    image: &auth "ghcr.io/zuixi/stock-bot/auth-service:${IMAGE_TAG:?set IMAGE_TAG (e.g. 0.0.13)}"
+  auth-service:
+    image: *auth
+
+  forward-auth:
+    image: "ghcr.io/zuixi/stock-bot/forward-auth:${IMAGE_TAG:?set IMAGE_TAG (e.g. 0.0.13)}"
+
+  # 本地开箱账号（仅此 overlay 存在的服务）：admin / ${ADMIN_BOOTSTRAP_PASSWORD}（必填）
+  bootstrap-admin:
+    image: *auth
+    container_name: bootstrap_admin
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://auth_user:auth_pass@auth-db:5432/stock_bot_auth
+      REDIS_URL: redis://redis:6379/0
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:?set ADMIN_BOOTSTRAP_PASSWORD in the root .env (e.g. openssl rand -base64 18)}
+    command: ["python", "-m", "app.cli", "bootstrap-admin", "--username", "admin", "--email", "admin@stock-bot.local"]
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate-auth:
+        condition: service_completed_successfully
+
+  frontend:
+    image: "ghcr.io/zuixi/stock-bot/frontend:${IMAGE_TAG:?set IMAGE_TAG (e.g. 0.0.13)}"

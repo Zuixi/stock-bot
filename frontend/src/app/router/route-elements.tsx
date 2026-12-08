@@ -27,6 +27,8 @@ const PAGES: Record<string, React.LazyExoticComponent<React.ComponentType>> = {
   ConceptBoardPage: lazy(() => import("@/pages/market-concept")),
   StockDetailPage: lazy(() => import("@/pages/stock-detail")),
   MePage: lazy(() => import("@/pages/me")),
+  // 2026-11-18 自选独立工作台页（/watchlist 从 redirect 升回真页面；设计文档 §3.4）
+  WatchlistPage: lazy(() => import("@/pages/watchlist")),
   IndustryPage: lazy(() => import("@/pages/industry")),
   IndustryWorkbenchPage: lazy(() => import("@/pages/industry/workbench")),
   NewsPage: lazy(() => import("@/pages/news")),

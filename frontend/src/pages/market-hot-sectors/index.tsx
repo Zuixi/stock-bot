@@ -105,11 +105,11 @@ export default function MarketHotSectorsPage() {
     <Space direction="vertical" size={16} style={{ width: "100%" }}>
       <Breadcrumb items={[
         { title: <a onClick={() => navigate("/market")}>市场</a> },
-        { title: "A股热门板块" },
-        { title: CATEGORIES.find((c) => c.key === activeCategory)?.label ?? "热门板块" },
+        { title: "板块中心" },
+        { title: CATEGORIES.find((c) => c.key === activeCategory)?.label ?? "板块中心" },
       ]} />
 
-      <Card title="A股热门板块" size="small" extra={<Typography.Text type="secondary">点击行可查看该板块成分股</Typography.Text>}>
+      <Card title="板块中心" size="small" extra={<Typography.Text type="secondary">点击行可查看该板块成分股</Typography.Text>}>
         <Space direction="vertical" size={12} style={{ width: "100%" }}>
           <Segmented
             block value={activeCategory}

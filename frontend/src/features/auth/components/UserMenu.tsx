@@ -54,6 +54,7 @@ export function UserMenu() {
       ),
     },
     { key: "profile", icon: <SettingOutlined />, label: "账号设置", onClick: () => setProfileOpen(true) },
+    { key: "workspace", icon: <UserOutlined />, label: "我的工作台", onClick: () => navigate("/me") },
     ...(hasPermission("users:manage")
       ? [{ key: "admin-users", icon: <TeamOutlined />, label: "用户管理", onClick: () => navigate("/admin/users") }]
       : []),

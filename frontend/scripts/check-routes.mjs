@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createGate, FRONTEND_ROOT as root, walkFiles } from "./lib/source-scan.mjs";
 
-const { ROUTES, NAV_ROOTS, getPageRoutes, getRedirectRoutes, getPlaceholderRoutes, getRoutePaths } =
+const { ROUTES, NAV_ROOTS, MARKET_MODULE_TREE, getPageRoutes, getRedirectRoutes, getPlaceholderRoutes, getRoutePaths } =
   await import(pathToFileURL(join(root, "src/app/router/route-manifest.ts")).href);
 
 const declaredRoutes = ROUTES;
@@ -23,7 +23,6 @@ const REDIRECTS = [
   { from: "/stock/:symbol", to: "/company/:symbol" },
   { from: "/research", to: "/industry" },
   { from: "/research/:industryKey", to: "/industry/:industryKey" },
-  { from: "/watchlist", to: "/me?tab=watchlist" },
   { from: "/tags", to: "/me?tab=tags" },
   { from: "/tags/:tagName", to: "/me?tab=tags&name=:tagName" },
 ];
@@ -34,7 +33,7 @@ const NEW_TARGETS = [
 const NEW_S1_ROUTES = [
   "/market/global", "/market/industry/:level1Code/:level2Code/:level3Code", "/market/heatmap",
   "/market/data-sources", "/market/sentiment/:metric", "/market/rankings/:key",
-  "/market/regulatory", "/admin/users", "/change-password",
+  "/market/regulatory", "/admin/users", "/change-password", "/watchlist",
 ];
 const PLACEHOLDER_CONTRACT = ["/company", "/macro", "/valuegraph", "/strategy", "/risk", "/trade", "/search"];
 const ALLOWED_EXTRA = [
@@ -60,7 +59,7 @@ function splitMdRow(line) {
   return cells;
 }
 
-// 1–4：旧 15 条、redirect 一致与可达、新目标、导航根
+// 1–4：旧 14 条、redirect 一致与可达、新目标、导航根
 const legacy = [...KEEP, ...REDIRECTS.map((r) => r.from)];
 for (const path of legacy) check(declaredPaths.includes(path), `旧路由仍声明：${path}`, `旧路由丢失：${path}`);
 for (const { from, to } of REDIRECTS) {
@@ -78,6 +77,19 @@ for (const nav of NAV_ROOTS) {
 }
 check(NAV_ROOTS.length === 10, `顶栏一级导航 = ${NAV_ROOTS.length} 个（IA §1）`, `顶栏一级导航 = ${NAV_ROOTS.length} 个，契约 10 个`);
 check(new Set(NAV_ROOTS.map((n) => n.path)).size === NAV_ROOTS.length, "顶栏导航 path 无重复", "顶栏导航 path 有重复");
+
+// 模块树叶子可达校验
+const treePaths = [];
+const collectTreePaths = (nodes) => {
+  for (const node of nodes) {
+    if (node.path) treePaths.push(node.path);
+    if (node.children) collectTreePaths(node.children);
+  }
+};
+collectTreePaths(MARKET_MODULE_TREE);
+const treeMissing = treePaths.filter((path) => !targetResolves(path, declaredPaths));
+if (!treePaths.length) fail("MARKET_MODULE_TREE 为空（/market 左树必须有目的地）");
+else check(!treeMissing.length, `模块树 ${treePaths.length} 个叶子 path 全部命中已声明路由`, `模块树存在未声明路由（假链接）：${treeMissing.join("、")}`);
 
 // 布局结构
 const layoutKeys = new Set(declaredRoutes.filter((r) => r.kind === "layout").map((r) => r.key));
@@ -143,8 +155,8 @@ check(keepDeclared === KEEP.length, `保留条数 = ${KEEP.length}（不多不�
 const redirectMissingTarget = getRedirectRoutes().filter((r) => !r.redirectTo);
 check(!redirectMissingTarget.length, "每条 redirect 都声明了 redirectTo", `redirect 缺少 redirectTo：${redirectMissingTarget.map((r) => r.path).join("、")}`);
 
-// 7：站内链接无已迁移旧裸路径
-const FORBIDDEN_LITERALS = ["/research", "/watchlist", "/tags", "/index"];
+// 7：站内链接无已迁移旧裸路径（/watchlist 已升回真页面）
+const FORBIDDEN_LITERALS = ["/research", "/tags", "/index"];
 const QUOTES = ['"', "'", "`"];
 let literalHits = 0;
 for (const file of walkFiles(join(root, "src"), /\.(ts|tsx)$/)) {
@@ -290,4 +302,4 @@ else if (!existsSync(join(root, "src/app/router/routeKey.ts"))) fail("缺少 src
 else pass("错误边界按路由模式重置（同页换参数不整树重挂）");
 
 if (gate.failed) { console.log(`\n路由迁移门禁未通过：${gate.failed} 项`); process.exit(1); }
-console.log(`\n路由迁移门禁通过：旧 15 条全覆盖（${REDIRECTS.length} redirect + ${KEEP.length} 保留），${NEW_TARGETS.length} 条新目标已建立，占位路由 ${placeholderPaths.length} 条`);
+console.log(`\n路由迁移门禁通过：旧 ${legacy.length} 条全覆盖（${REDIRECTS.length} redirect + ${KEEP.length} 保留），${NEW_TARGETS.length} 条新目标已建立，占位路由 ${placeholderPaths.length} 条`);

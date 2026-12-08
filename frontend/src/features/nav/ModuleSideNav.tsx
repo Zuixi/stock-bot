@@ -23,7 +23,6 @@ export function ModuleSideNav({ nodes, primary, width = 240, collapsed = false, 
       style={{
         borderInlineEnd: "1px solid var(--border)",
         background: "var(--bg-panel)",
-        maxHeight: "calc(100vh - 64px)",
         overflowY: "auto",
         overscrollBehavior: "contain",
       }}

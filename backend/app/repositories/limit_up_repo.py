@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import func, select, text
 
+from app.models.daily_basic import DailyBasicIndicator
 from app.models.market_data import MarketLimitUpStockDaily, MarketSentimentDaily, StockPriceLimit
 from app.models.quote import DailyQuote
 from app.models.stock import Stock
@@ -149,9 +150,53 @@ async def list_limit_up_stock_facts_in_range(
     if start > end:
         return []
     nm = func.coalesce(Stock.name, MLU.symbol).label("name")
-    q = select(MLU.trade_date, MLU.symbol, nm, MLU.is_lu, MLU.is_zb, MLU.prev_is_lu, MLU.streak)
-    q = q.outerjoin(Stock, Stock.id == MLU.stock_id).where(MLU.trade_date.between(start, end))
-    return await _pg.mappings_all(db, q.order_by(MLU.trade_date, MLU.symbol))
+    q = (
+        select(
+            MLU.trade_date,
+            MLU.symbol,
+            nm,
+            MLU.is_lu,
+            MLU.is_zb,
+            MLU.prev_is_lu,
+            MLU.streak,
+            MLU.seal_time,
+            MLU.seal_fund,
+            MLU.break_count,
+            DailyBasicIndicator.circ_mv,
+        )
+        .outerjoin(Stock, Stock.id == MLU.stock_id)
+        .outerjoin(
+            DailyBasicIndicator,
+            (DailyBasicIndicator.stock_id == MLU.stock_id)
+            & (DailyBasicIndicator.trade_date == MLU.trade_date),
+        )
+        .where(MLU.trade_date >= start, MLU.trade_date <= end)
+        .order_by(MLU.trade_date, MLU.symbol)
+    )
+    return await _pg.mappings_all(db, q)
+
+
+_OUTCOMES_SQL = (
+    "WITH nd AS (SELECT * FROM unnest(CAST(:pairs_from AS date[]), CAST(:pairs_to AS date[])) "
+    "AS t(trade_date, next_date)) "
+    "SELECT f.trade_date, f.symbol, f.streak, f.seal_time, nd.next_date, "
+    "q0.close * coalesce(q0.adj_factor, 1) AS close_d, "
+    "q1.open * coalesce(q1.adj_factor, 1) AS next_open, "
+    "q1.close * coalesce(q1.adj_factor, 1) AS next_close, nf.is_lu AS next_is_lu "
+    "FROM nd JOIN market_limit_up_stock_daily f ON f.trade_date = nd.trade_date AND f.is_lu "
+    "JOIN daily_quotes q0 ON q0.stock_id = f.stock_id AND q0.trade_date = f.trade_date "
+    "JOIN daily_quotes q1 ON q1.stock_id = f.stock_id AND q1.trade_date = nd.next_date "
+    "LEFT JOIN market_limit_up_stock_daily nf ON nf.stock_id = f.stock_id "
+    "AND nf.trade_date = nd.next_date ORDER BY f.trade_date, f.symbol"
+)
+
+
+async def list_limit_up_fact_outcomes(db: DB, dates: list[date]) -> list[dict[str, Any]]:
+    pairs = [(dates[i], dates[i + 1]) for i in range(len(dates) - 1)]
+    if not pairs:
+        return []
+    params = {"pairs_from": [p[0] for p in pairs], "pairs_to": [p[1] for p in pairs]}
+    return await _pg.mappings_all(db, text(_OUTCOMES_SQL), params)
 
 
 async def upsert_sentiment_daily(

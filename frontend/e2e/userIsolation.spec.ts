@@ -157,6 +157,21 @@ test.describe("多用户数据归属与隔离验证", () => {
       });
     });
 
+    // /watchlist 自 2026-11-18 起是独立工作台页（不再 redirect 到 /me?tab=watchlist）：
+    // 除清单外还渲染「今日体检」入口卡与「标签分组」速览，两个读面随之在本页发起请求。
+    // tags 按 tags 用例同形状 mock；triage 以 401 应答——`fetchTriageBadge` 自带 skipAuth，
+    // 401 只让角标/卡片显示「暂不可得」，**不会**触发全局 401 登出（否则会被弹回登录页）。
+    await page.route("**/api/v1/watchlists/triage", (route) =>
+      route.fulfill({ status: 401, contentType: "application/json", body: "{}" })
+    );
+    await page.route("**/api/v1/tags", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([{ tag_name: "白酒龙头", stock_count: 1 }]),
+      })
+    );
+
     // 1. 用户 A 视域：查看自选股
     currentUser = userA;
     await page.goto("/watchlist");

@@ -5,6 +5,7 @@ import type { ColumnsType, TableProps } from "antd/es/table";
 import { useQuery } from "@tanstack/react-query";
 import { ChangeText, DegradedNotice, SectionCard, formatCnDate } from "@/shared/ui";
 import { LimitUpLadder } from "@/features/market/components";
+import { BoardTrendCard } from "@/features/market/components/BoardTrendCard";
 import { StockTable } from "@/features/market/components/StockTable";
 import { ApiError } from "@/shared/api/client";
 import { fetchConceptDetail, fetchConceptStocks, type Echelon } from "@/shared/api/concept";
@@ -121,6 +122,8 @@ export default function ConceptBoardPage() {
             <KpiTile title="今日上涨占比" note={`n=${pricedCount} 有行情家数`}><span>{upRatio == null ? "--" : `${upRatio.toFixed(1)}%`}</span></KpiTile>
           </Row>
         )}
+
+        {board && <BoardTrendCard boardCode={boardCode} />}
 
         {data && (
           <SectionCard title="板内连板梯队" asof={data.as_of}>

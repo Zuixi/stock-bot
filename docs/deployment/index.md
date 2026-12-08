@@ -24,6 +24,7 @@
 stock_bot/
 ├── docker-compose.yml          # 根目录统一编排（本地：up --build）
 ├── docker-compose.prod.yml     # 服务器 override：应用镜像改走 ghcr.io 发布产物
+├── docker-compose.ghcr.yml    # 本地免构建 override：ghcr.io 发布镜像 + gateway :9080 + 预置 admin
 ├── .env.docker.example         # 环境变量模板（本地开发）
 ├── .env.production.example     # 环境变量模板（生产，带上线清单与自证命令）
 ├── data/                       # JSONL 数据备份（挂载卷）
@@ -69,7 +70,7 @@ cp .env.docker.example .env                        # 填 TUSHARE_TOKEN（默认�
 >   | grep -E "APP_ENV|COOKIE_SECURE|INTERNAL_API_TOKEN|JWT_PRIVATE_KEY_PEM|TRUST_FORWARDED_FOR|RABBITMQ_DEFAULT_USER"
 > docker exec auth_service sh -c 'for v in APP_ENV COOKIE_SECURE TRUST_FORWARDED_FOR INTERNAL_API_TOKEN JWT_PRIVATE_KEY_PEM JWT_PUBLIC_KEY_PEM; do eval "val=\$$v"; echo "$v=${val:+<set>}"; done'
 > docker exec backend_api sh -c 'echo "APP_ENV=$APP_ENV TUSHARE_TOKEN=${TUSHARE_TOKEN:+<set>} CORS_ORIGINS=$CORS_ORIGINS"'
-> curl -s localhost/api/v1/health | head -c 200   # /health 会回报 version/commit
+> docker exec backend_api python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8000/health').read().decode())"   # /health 回报 version/commit（网关下无 /api/v1/health 路由）
 > ```
 >
 > 生产要求：`APP_ENV=production` + `AUTH_COOKIE_SECURE=true` + HTTPS，并用 `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048` / `openssl pkey -in private.pem -pubout` 生成并填好 JWT 密钥对（模板里已写命令）。
@@ -104,6 +105,22 @@ cp .env.docker.example .env                        # 填 TUSHARE_TOKEN（默认�
 | postgres | localhost:5433（仅回环） | PostgreSQL（映射到 5433 避免冲突；`127.0.0.1` 绑定，外部不可达） |
 | redis | localhost:6380（仅回环） | Redis 缓存（映射到 6380 避免冲突；`127.0.0.1` 绑定，外部不可达） |
 | rabbitmq | 容器内 :5672 / :15672（未绑宿主机） | RabbitMQ（管理面板走 `docker exec` 或临时端口转发） |
+
+**本地免构建（ghcr 发布镜像）**（`-f docker-compose.yml -f docker-compose.ghcr.yml`；换机器/无 npm·uv 构建链时用，镜像 tag 规则见该文件头注）：
+部署物两种获取方式见 [`first-run.md`](./first-run.md) 路线 A：GitHub Release 的
+`stock-bot-standalone-X.Y.Z.tar.gz`（免 clone；overlay 已改名 `docker-compose.override.yml`
+自动叠加、`.env` 已带版本号，命令可裸跑 `docker compose`），或 clone 仓库按下述 `-f` 写法：
+
+| 服务 | 端口 | 说明 |
+|------|------|------|
+| gateway | http://localhost:9080 | 同上（Traefik 唯一入口）；宿主机端口 9080 且**只绑 127.0.0.1**（overlay 用 `!override` 替换 base 的 :80），避开常被占用的 80；要内网访问请显式改网卡 IP 并加防火墙 |
+| bootstrap-admin | 一次性容器（不占端口） | auth 迁移完成后创建 `admin`，密码**必须**在根 `.env` 设置 `ADMIN_BOOTSTRAP_PASSWORD`（无默认值；缺失时 compose 直接报错）；幂等（重跑只补挂角色、绝不重置密码），首登仍强制改密。仅此本地形态存在 |
+
+```bash
+IMAGE_TAG=<X.Y.Z> docker compose -f docker-compose.yml -f docker-compose.ghcr.yml pull
+IMAGE_TAG=<X.Y.Z> docker compose -f docker-compose.yml -f docker-compose.ghcr.yml up -d --no-build
+# --no-build 不能省：合并后各应用服务的 build: 仍在，漏掉且未先 pull 会触发本地构建
+```
 
 **服务器（生产）**（`-f docker-compose.yml -f docker-compose.prod.yml`）：
 

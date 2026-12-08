@@ -42,7 +42,12 @@ test.describe("A股全景 · 市场结构脉搏", () => {
     // 网络抖动误判成布局跳动。
     await expect(pulse.locator(".pano-kpi")).toHaveCount(4);
     await expect(pulse.locator(".pano__state")).not.toHaveText("—");
-    await page.waitForFunction(() => document.body.scrollHeight > 1200);
+    // app-shell（2026-11-18）起 body 恒为视口高、永不增长——内容高度在 `.ant-layout-content`
+    // 里；兼容两种世界：优先量 Content，量不到（无该节点）再退回 body。
+    await page.waitForFunction(() => {
+      const c = document.querySelector(".ant-layout-content");
+      return (c ? c.scrollHeight : document.body.scrollHeight) > 1200;
+    });
     // 顶部 Tabs/页头在首帧后还有一次布局稳定（字体/ink bar）；等它落位再取基线，
     // 否则会把"页头从 55px 长到 80px"误判成脉搏位移。
     await page.waitForTimeout(500);
