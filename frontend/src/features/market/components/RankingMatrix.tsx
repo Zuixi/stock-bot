@@ -33,7 +33,9 @@ export function RankingMatrix() {
       ) : rows.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无榜单数据" />
       ) : (
-        <DataRowList columns={3}>
+        /* 2 列密排（方案 A 2:1 工作台主栏）：10 行排成 5×2 完整矩形，消除旧版 3 列余 1 的缺角，
+           同时为标的清单三元组留出舒适列宽（`variant="triplet"` 契约保持不变，跨表竖读对齐）。 */
+        <DataRowList columns={2}>
           {rows.map((r) => {
             const amount = active === "amount" ? fmtAmountParts(r.amount) : undefined;
             const value = active === "amount" ? amount?.value : active === "turnover_rate" ? r.turnover_rate?.toFixed(2) : r.close?.toFixed(2);

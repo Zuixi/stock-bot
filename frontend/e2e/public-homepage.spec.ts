@@ -352,10 +352,11 @@ test.describe("公开行情台首页 · 收口（Task 1.10）", () => {
   test("账号能力区不再宣称注册才解锁全部投研能力", async ({ page }) => {
     await MOCK_SESSION_ANON(page);
     await page.goto("/");
-    const perks = page.locator(".landing-section", { hasText: "现在能用什么" });
+    const perks = page.locator(".landing-callout");
     await expect(perks).toBeVisible();
     // 公开档位必须含行情能力；账号档位为邀请制口径（ADR 0010），不挂"注册"
     await expect(perks).toContainText("免登录");
+    await expect(perks).not.toContainText("注册");
     await expect(perks).not.toContainText("解锁全部投研能力");
     await expect(perks).not.toContainText("工作台完整能力");
   });

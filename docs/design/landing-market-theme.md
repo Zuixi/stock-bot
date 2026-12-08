@@ -155,10 +155,11 @@ Phase 2 全部收敛到 `.num`，并由 `npm run check:design` 的 §8.1-5 **机
 /market /research… → RequireAuth + MainLayout（现状不动）
 ```
 
-## 3. Landing 页区块（9 区块，见 docs/design/landing-page-ux.md 草案）
+## 3. Landing 页区块（方案 A：公开行情与投研门户）
 
 文案定稿：H1「把一个行业，研究透。」；信任行「申万 31 个一级行业 · 5,500+ 只个股 · 多源交叉验证」。
-实时脉搏卡调公开 API：`/api/v1/market/indices` + `/api/v1/market/distribution`（60s staleTime；实现期修订：指数卡按市场状态轮询——A 股盘中 30s、全球指数常驻 300s）。
+布局（2026-12-08 方案 A 重构）：吸顶毛玻璃工具导航 → 左对齐门户首屏（品牌定位 + 全局个股搜索 + 快捷入口，不含猪智投专题块）→ 全宽实时脉搏（8 指数迷你走势卡 + 双栏涨跌宽度与 11 桶分布）→ 2:1 非对称工作台栅格（左主栏：今日榜单 2×5 + 行业与资金；右副栏：资金与情绪 + 快讯公告流）→ 申万 31 行业全景卡 → 极简底部账号能力引导条 + 页脚。原拼接在行情台下方的营销冗余区（`ValueProps` / 静态 `ProductShowcase` / 进度条 `AccountPerks`）已移除。
+实时脉搏卡调公开 API：`/api/v1/market/global-indices` + `/api/v1/market/distribution`（指数卡全球常驻 300s 轮询，A 股分布随交易时段 30s 轮询）。
 行业网格调 `/api/v1/market/sw-industry/tree`（公开）。
 组件落 `src/pages/landing/`（sections/*.tsx），品牌色只用 accent/neutral，不引入新色。
 

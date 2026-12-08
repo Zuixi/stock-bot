@@ -1,3 +1,10 @@
+## 2026-12-08 - feat(landing): 首页方案 A 重构为现代行情与投研门户
+
+- **定位收口**：移除拼接在行情台之后的营销冗余区（`ValueProps` / 静态 `ProductShowcase` / 进度条 `AccountPerks`），整页从 7+ 屏压缩为 2.5 屏高密度现代金融门户，且首屏不含猪智投专题块。
+- **导航与首屏**：`LandingNav` 升级为 60px 毛玻璃吸顶工具栏并消除未登录态重复的「登录」按钮；`CompactHero` 改为 1280px 左对齐双栏布局（左品牌定位 + 右全局个股搜索 `SearchBar` 与快捷入口芯片）。
+- **脉搏与 2:1 工作台栅格**：`MarketPulse` 指数卡改为可点击跳转并补充轻量 SVG 迷你走势线与柔和语义涨跌徽章，下方改双栏涨跌宽度比例条 + 11 桶分布并把 T+1 说明收进 Tooltip；行情主体升级为 2:1 非对称栅格（左主栏：今日榜单 `RankingMatrix` 改为 2×5 消除 3 列缺角 + `SectorFlow`；右副栏：`MoneySentiment` + `MarketNewsFeed`）；`IndustryGrid` 统一为 `SectionCard` 门户卡，`BottomCTA` 收敛为登录态自适应的轻量引导横条。
+- 涉及文件：`frontend/src/pages/landing/{index.tsx,landing.css,sections/{LandingNav,CompactHero,MarketPulse,IndustryGrid,BottomCTA,CtaButton,LandingFooter}.tsx}`、`frontend/src/features/{search/components/SearchBar.tsx,market/components/RankingMatrix.tsx}`、`frontend/e2e/public-homepage.spec.ts`、`docs/{design/landing-market-theme.md,Changelog.md}`（删除未消费的 `ValueProps.tsx`、`ProductShowcase.tsx`、`AccountPerks.tsx`）。
+
 ## 2026-12-08 - feat(deploy): 统一根目录 `.env`、对外端口改为 `12280` 并优化 Docker Compose 性能
 
 - 环境变量收敛为仓库根目录单个 `.env`：[`docker-compose.yml`](../docker-compose.yml) 的 `env_file` 与 `${VAR}` 插值、[`backend/app/config.py`](../backend/app/config.py) 与 [`backend/scripts/_common.py`](../backend/scripts/_common.py) 均优先读取根 `.env`，不再要求单独配置 `backend/.env`；同步更新 `.env.docker.example`、`.github/workflows/ci.yml`、`AGENTS.md` 与部署文档。
