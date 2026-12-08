@@ -102,7 +102,8 @@ export interface AppRoute {
 }
 
 /**
- * 全部路由。既有 **15 条一条不漏**（Ruling 30 后 = 8 redirect + 7 保留）。
+ * 全部路由。迁移基线 **14 条一条不漏**（2026-11-18 起 = **7 条 redirect + 7 条保留**；
+ * `/watchlist` 当日从 redirect 升回真页面——见下方 `watchlist` 条目与 docs/design/market-module-tree-and-watchlist-page.md）。
  * 顺序即 React Router 的声明顺序；页面路由一律经 `Suspense` + `lazy` 渲染（与改造前逐条等价）。
  */
 export const ROUTES: AppRoute[] = [
@@ -311,8 +312,15 @@ export const ROUTES: AppRoute[] = [
 
   // 我的 `/me`（登录即可，沿用既有 `RequireAuth` 无权限参数）
   { key: "me", path: "/me", kind: "page", component: "MePage", requiresAuth: true, parent: "main" },
+  // 自选独立工作台页（2026-11-18）：`/watchlist` 从 redirect（→ /me?tab=watchlist）升回真页面，
+  // owner 拍板自选两级 surface——顶栏★抽屉（随手 peek）+ 本页（完整工作台）。
+  // `/me?tab=watchlist` 保留渲染同一 `WatchlistPanel`（Ruling 31：已建成能力不删）。
+  // 鉴权与原 redirect 目标同姿态：登录即可（无具体权限）。
+  { key: "watchlist", path: "/watchlist", kind: "page", component: "WatchlistPage", requiresAuth: true, parent: "main" },
 
-  // 旧路由 8 条 redirect（IA §4 + Ruling 30；目标必须逐字一致）
+  // 旧路由 7 条 redirect（IA §4 + Ruling 30；目标必须逐字一致）。
+  // 2026-11-18：`/watchlist` 不再是 redirect——升回真页面（`watchlist` 条目），
+  // 契约侧（本文件 + check-routes + IA §4 + ARCHITECTURE §6）四处同轮同步。
   { key: "legacy-market-category", path: "/market/category", kind: "redirect", redirectTo: "/market/industry", parent: "main" },
   { key: "legacy-index", path: "/index/:tsCode", kind: "redirect", redirectTo: "/market/index/:tsCode", parent: "main" },
   { key: "legacy-stock", path: "/stock/:symbol", kind: "redirect", redirectTo: "/company/:symbol", parent: "main" },
@@ -324,7 +332,6 @@ export const ROUTES: AppRoute[] = [
     redirectTo: "/industry/:industryKey",
     parent: "main",
   },
-  { key: "legacy-watchlist", path: "/watchlist", kind: "redirect", redirectTo: "/me?tab=watchlist", parent: "main" },
   { key: "legacy-tags", path: "/tags", kind: "redirect", redirectTo: "/me?tab=tags", parent: "main" },
   // `/tags/:tagName` **是 redirect**（目标 `/me?tab=tags&name=`，参数由 RedirectTo 转义）
   {
@@ -341,3 +348,36 @@ export const getPageRoutes = () => ROUTES.filter((r) => r.kind === "page");
 export const getRedirectRoutes = () => ROUTES.filter((r) => r.kind === "redirect");
 export const getPlaceholderRoutes = () => ROUTES.filter((r) => r.isPlaceholder);
 export const getRoutePaths = () => ROUTES.filter((r) => r.path).map((r) => r.path);
+
+/**
+ * `/market` 模块内左侧折叠树的 payload（IA §5.1 第三层，2026-11-18 兑现）。
+ * 设计：docs/design/market-module-tree-and-watchlist-page.md §3.1。
+ *
+ * 为什么放本文件（与 Phase 1 被删的 `MODULE_TREES` 同理）：树是**路由契约**的一部分——
+ * 每个叶子的 `path` 必须是上方 ROUTES 里已声明的真路由，凭空写就是假链接；本文件是路由
+ * 唯一真相（Ruling 33），而 `features/nav` 有「零业务知识」grep 门禁，payload 不得进该目录。
+ * 消费方：`MainLayout`（`pathname` 以 `/market` 开头时传给 `ModuleSideNav`，否则传空数组）。
+ *
+ * ⚠️ 「A股排行」叶子用**具体 key**（`market_cap`）：本文件保持零依赖（node 直接 type-strip
+ * 加载，见文件头），不得 import `RANKING_BOARD_TABS`；该值 = `features/market/rankings.ts`
+ * 的 `RANKING_BOARD_TABS[0].key`，改榜序/首榜时**必须同步这里**（页面侧未知 key 会回落首榜，
+ * 这里错 key 只会造成一次多余跳转，但契约上仍以两处一致为准）。
+ */
+export const MARKET_MODULE_TREE: NavNode[] = [
+  { key: "market-overview", title: "行情总览", path: "/market" },
+  { key: "market-industry-tree", title: "申万行业", path: "/market/industry" },
+  {
+    key: "market-boards",
+    title: "板块中心",
+    children: [
+      { key: "market-boards-industry", title: "行业板块", path: "/market/hot-sectors/industry" },
+      { key: "market-boards-concept", title: "概念板块", path: "/market/hot-sectors/concept" },
+      { key: "market-boards-region", title: "地域板块", path: "/market/hot-sectors/region" },
+    ],
+  },
+  { key: "market-heatmap-leaf", title: "热力图", path: "/market/heatmap" },
+  { key: "market-rankings-leaf", title: "A股排行", path: "/market/rankings/market_cap" },
+  { key: "market-regulatory-leaf", title: "监管雷达", path: "/market/regulatory" },
+  { key: "market-global-leaf", title: "全球市场", path: "/market/global" },
+  { key: "market-data-sources-leaf", title: "数据版图", path: "/market/data-sources" },
+];

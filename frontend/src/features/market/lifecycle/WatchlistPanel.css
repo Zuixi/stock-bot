@@ -1,0 +1,196 @@
+/* 我的关注 × 今日涨停态：44px 紧凑行。
+ *
+ * 行内不用固定宽度：身份列 flex:1，其余按内容宽度排列，窄屏（< 720px）自动换行成
+ * 两列并显式打出字段名 —— 390px 也不出现横向滚动或截断的股票名。
+ * 颜色全部走令牌；`--wlm-accent-bar` 是本组件局部的强调色别名（异动行左侧竖条）。 */
+
+.wlm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  --wlm-accent-bar: var(--accent);
+}
+
+.wlm__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.wlm__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.wlm__chip {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.wlm__state {
+  display: flex;
+  justify-content: center;
+  padding: 32px 0;
+}
+
+.wlm__hint {
+  padding: 16px 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.wlm__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+/* ── 行 ────────────────────────────────────────────────────────────── */
+.wlm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 44px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+/* 异动行：2px 左侧强调条 + 极轻的底色。不用涨跌色 —— 异动是"有事件"，
+ * 事件方向（晋级/炸板）由徽标文字表达，行级底色只负责"先看这里"。 */
+.wlm-row--changed {
+  border-left-color: var(--wlm-accent-bar);
+  background: var(--hover);
+}
+
+.wlm-row__identity {
+  display: flex;
+  flex: 1 1 120px;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wlm-row__name {
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wlm-row__symbol {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.wlm-row__field {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+/* 字段名默认隐藏（桌面靠列位对齐即可读懂）；窄屏换行后必须显式标出来 */
+.wlm-row__label {
+  display: none;
+  color: var(--text-secondary);
+}
+
+.wlm-row__episode {
+  color: var(--text-secondary);
+}
+
+.wlm-row__missing {
+  color: var(--text-secondary);
+  font-style: normal;
+}
+
+/* ── 徽标 ──────────────────────────────────────────────────────────── */
+.wlm-badge {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* 今日态：封板用涨色，断板用跌色，炸板用强调色（盘中状态，方向未定） */
+.wlm-badge--limit_up {
+  border-color: var(--up);
+  color: var(--up);
+}
+
+.wlm-badge--broken {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.wlm-badge--dropped {
+  border-color: var(--down);
+  color: var(--down);
+}
+
+.wlm-badge--none {
+  color: var(--text-secondary);
+}
+
+/* 异动徽标：实心填充，比状态徽标更抢眼 —— 它是"今天发生了什么" */
+.wlm-badge--change-promoted,
+.wlm-badge--change-new,
+.wlm-badge--change-revived {
+  border-color: var(--up);
+  background: var(--up);
+  color: var(--bg-elevated);
+}
+
+.wlm-badge--change-broken {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg-elevated);
+}
+
+.wlm-badge--change-dropped {
+  border-color: var(--down);
+  background: var(--down);
+  color: var(--bg-elevated);
+}
+
+/* 窄屏：两列标签化的字段网格，身份行独占一整行 */
+@media (max-width: 720px) {
+  .wlm-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: baseline;
+    gap: 4px 10px;
+    min-height: 44px;
+  }
+
+  .wlm-row__identity {
+    grid-column: 1 / -1;
+  }
+
+  .wlm-row__label {
+    display: inline;
+  }
+
+  .wlm-badge {
+    justify-self: start;
+  }
+}

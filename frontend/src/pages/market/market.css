@@ -38,44 +38,74 @@
   color: var(--accent);
 }
 
-/* 顶部分类 Tab（TV 风）：大字号 + 底部分隔线。
-   P1-1 第二轮后它不再是"面板开关"，而是**分区导航**（内容已全部堆叠在下方）：标签条吸附在
-   顶部，长页里随时可切分区。三条硬约束（实测得来，不是审美）：
-   ① `top` 必须是**顶栏高度** `64px`，不是 0 —— 全站 `Header` 也是 `position: sticky; top: 0`
-      （z-index 100 > 本条的 20），写 0 会让导航**滑到顶栏底下**（等于吸附后消失）；
-   ② 吸附态**必须不透明**（--bg-page），否则下层卡片会从标签缝隙里透出来；
-   ③ `ant-tabs-nav` 的 16px 下边距收成 0，改由本容器 padding 负责与分区标题的间距。
-   实测（1440/390 两档）：Header 64px、导航条 52px（44 + 8 padding）。 */
-.market-page > .ant-tabs.market-page__nav {
+/* ── 工作台骨架：左轨导航 + 右单分区正文 ─────────────────────────────
+ *
+ * 旧形态是同页堆叠六分区（实测 12 屏 / 42 卡），`?tab=` 只做锚点滚动。现在只有**当前分区**
+ * 挂载，导航固定在左栏（宽屏）/ 顶部（窄屏），正文独占剩余宽度。
+ *
+ * 三条 unavoidable 的 AntD 覆盖：
+ * ① `Tabs` 没有 children，AntD 仍会渲染 `.ant-tabs-content-holder`（空块）——不藏掉它，
+ *    左栏底部会多出一块"像没加载完"的空白；
+ * ② 左轨要 `position: sticky` 才能长分区里不随正文滚走，且吸附后必须不透明（`--bg-page`），
+ *    否则下层卡片会从标签缝隙里透出来；
+ * ③ `minmax(0, 1fr)` 是必须的：默认 `auto` 会让宽表格（热度股矩阵 / 生命周期表）把
+ *    整个 grid 顶宽，页面出现横向滚动。 */
+.market-workbench {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.market-workbench__rail {
   position: sticky;
-  top: 64px;
-  z-index: 20;
+  top: 80px; /* Header 64px + 16px 视觉间距：吸附时不与顶栏重叠 */
   background: var(--bg-page);
-  padding-bottom: 8px;
+  z-index: 20;
 }
 
-.market-page > .ant-tabs {
-  margin-bottom: 4px;
-}
-
-.market-page > .ant-tabs .ant-tabs-nav {
-  margin-bottom: 16px;
-}
-
-.market-page > .ant-tabs.market-page__nav .ant-tabs-nav {
+.market-workbench__rail .ant-tabs-nav {
   margin-bottom: 0;
 }
 
-/* 导航只负责"去哪一块"：五个 item 没有 children，AntD 仍会渲染一个空的 content-holder，
-   给它留白会读成"下面还有一块没加载"。 */
-.market-page > .ant-tabs.market-page__nav .ant-tabs-content-holder {
+/* ① 空 content-holder */
+.market-workbench__rail .ant-tabs-content-holder {
   display: none;
 }
 
-.market-page > .ant-tabs .ant-tabs-tab {
-  font-size: 15px;
-  padding-top: 10px;
-  padding-bottom: 10px;
+.market-workbench__rail .ant-tabs-tab {
+  font-size: 14px;
+  padding: 8px 4px;
+  justify-content: flex-start;
+}
+
+/* 竖排里"下划线"读不出来：选中态交给字重 + AntD 的 active 色 */
+.market-workbench__rail .ant-tabs-ink-bar {
+  display: none;
+}
+
+.market-workbench__rail .ant-tabs-tab-active {
+  font-weight: 600;
+}
+
+.market-workbench__pane {
+  min-width: 0; /* ③ 宽表在自己的滚动容器里滚，而不是顶宽 grid */
+}
+
+/* 窄屏（<768px）：导航退回顶部横排，正文占满整行（左栏会把正文压到 300px 以下）。 */
+@media (max-width: 767px) {
+  .market-workbench {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .market-workbench__rail {
+    position: static;
+  }
+
+  .market-workbench__rail .ant-tabs-tab {
+    padding: 8px 10px;
+  }
 }
 
 /* 卡片阵列统一 8px 圆角（覆盖全局 token 的 6px） */
@@ -150,4 +180,60 @@
 .industry-level1-link:hover {
   color: inherit;
   text-decoration: none;
+}
+
+/* ── 短线情绪 hero：「情绪脉冲」= 当日瓦片 + 趋势区 合卡后的一半式版式 ────────
+ *
+ * 为什么合卡（2026-10）：温度计（当日瓦片）与脉搏（趋势区）读的是**同一批口径**
+ * （同一份涨停池 KPI / 同一份 market_sentiment_daily），此前各占一张 24 栏整卡：
+ * 读者得上下滚动才能把「今天多少」和「这算高还是低」对起来，中间还夹着两套卡头与
+ * 两条「数据截至」——重复的是口径陈述，不是信息本身。合成一张卡后只剩一个卡头、
+ * 一条 as_of、一个降级门禁。
+ *
+ * 版式：宽屏（≥1200px）两栏 —— 左温度计 `minmax(0, 3fr)`（大数字与瓦片更宽才不折行），
+ * 右脉搏 `minmax(0, 2fr)`；窄屏单栏，温度计在上（读者先看今天的水位，再看历史趋势）。
+ * `minmax(0, …)` 与 `.market-workbench` 同因：默认 `auto` 会让内部宽表/ECharts 把 grid
+ * 顶宽，页面出现横向滚动。
+ */
+.sentiment-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 1200px) {
+  .sentiment-hero {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 24px;
+  }
+}
+
+.sentiment-hero__thermo,
+.sentiment-hero__pulse {
+  min-width: 0;
+}
+
+/* 脉搏自带 `border-top/bottom` + `margin-bottom: 18px`（它在独立成卡时的收尾留白）。
+   进了 hero 的右栏后，下边距会变成"卡片底部多出一条空带"，故只在本容器内清零；
+   组件的分隔线本身保留——它是脉搏"纸带"视觉的一部分，不是重复的卡框。 */
+.sentiment-hero__pulse .pulse {
+  margin-bottom: 0;
+}
+
+/* 脉搏本体是「236px 阶段 + 图表」的两栏，那是它**独立成卡**时（整行宽度）的版式。
+   进 hero 右栏后只有 ~440px（2fr）：实测 body width 442 / scrollWidth 539，
+   图表被裁、并把**整页**顶出横向滚动（docScrollWidth 1476 > 1440）。
+   故只在 hero 容器内改成「阶段在上、四个 small multiple 在下（2×2）」——
+   阶段是主角仍排第一，图表各格的列宽重新均分，不靠 `overflow: hidden` 掩盖。 */
+.sentiment-hero__pulse .pulse__body {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+}
+
+/* 卡头已写「情绪脉冲」，脉搏自己的 h2「情绪脉搏」是同一事实的第二个名字。
+   只在本容器内隐藏这一个标题（卡内控件、副标题与图例全部保留）。 */
+.sentiment-hero__pulse .pulse__title {
+  display: none;
 }

@@ -329,10 +329,28 @@ async def test_intraday_fallback_tolerates_cached_string_as_of(
 
     线上实测（2026-11-11）：第一次请求（缓存冷）正常回落；一分钟内第二次请求命中
     Redis 后 `raw_day.isoformat()` 抛 AttributeError → 用户刷新就白屏。
+
+    注意 close 路径在**查缓存之前**先走 `resolve_latest_complete_day`（8fb2ba7 引入
+    as_of_quality 判据时插到缓存查询前面），本文件契约是"无真实 DB"，所以必须把
+    它钉住——否则这里会退化成"打真库 → 长不到完整日 → as_of=None → 标签变成
+    盘中不可用且没有可回落的完整交易日" 的另一条路径，压根测不到 str 回调。
     """
 
     async def _fake_pool_raises(trade_date: str) -> list[dict[str, Any]]:
         raise RuntimeError("东财炸了")
+
+    async def _fake_resolve(_db: Any, *, cache: Any = None) -> svc.market_day_service.MarketDay:
+        return svc.market_day_service.MarketDay(
+            day=D_LAST_COMPLETE,
+            quality="complete",
+            reason=None,
+            rows=5490,
+            universe=5490,
+            pct_chg_ratio=0.99,
+            limits_present=True,
+        )
+
+    monkeypatch.setattr(svc.market_day_service, "resolve_latest_complete_day", _fake_resolve)
 
     cached = {
         "as_of": D_LAST_COMPLETE.isoformat(),

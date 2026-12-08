@@ -281,6 +281,46 @@
   color: var(--text-secondary);
 }
 
+/* ── 综合指数走势：hero 下方的折线面板（平面 + 发丝分隔，非卡片）── */
+.sent-trend {
+  margin-top: 12px;
+  padding: 14px 0 10px;
+  border-top: 1px solid var(--border);
+}
+
+.sent-trend__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sent-trend__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sent-trend__note {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.sent-trend__state {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.sent-trend__foot {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 /* ── 模块面板：平面 + 发丝分隔，无阴影 ─────────────────── */
 .sent-module {
   padding: 14px 0;

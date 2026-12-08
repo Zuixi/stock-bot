@@ -96,6 +96,15 @@ export function UserMenu() {
       label: "账号设置",
       onClick: () => setProfileOpen(true),
     },
+    // 「我的工作台」＝用户自己的聚合页（自选 / 体检 / 标签 / 日志都在 `/me`）。
+    // 它是**个人入口**，不是第十一个一级导航（`check-routes` 断言 `NAV_ROOTS.length === 10`），
+    // 所以放在用户菜单里、紧跟「账号设置」——同属"我的"类操作，不往顶栏再塞一项。
+    {
+      key: "workspace",
+      icon: <UserOutlined />,
+      label: "我的工作台",
+      onClick: () => navigate("/me"),
+    },
     // 管理台入口按权限出现（口径见 ADR 0008/0015）。**刻意不放进顶栏一级导航**：
     // IA §1 的顶栏是 10 个一级导航，且 `check-routes` 机械断言 `NAV_ROOTS.length === 10`。
     ...(hasPermission("users:manage")

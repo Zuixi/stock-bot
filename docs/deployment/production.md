@@ -28,6 +28,10 @@ git push origin v0.0.1
 
 每个镜像打三个 tag：`0.0.1`、`0.0`（major.minor）与 `<short-sha>`。服务器部署**只用 `<version>`**（如 `0.0.1`），不要用 `0.0` 这类浮动 tag。发布后在 GitHub Actions 运行记录 / 仓库 Packages 页确认**四个**镜像都出现，再上服务器。
 
+> tag 发版时 CD 还会组装 **standalone 部署包** `stock-bot-standalone-X.Y.Z.tar.gz` 挂到该版
+> Release（`scripts/make_standalone_release.sh`）：供免 clone 本地部署，内容与获取方式见
+> [`first-run.md`](./first-run.md) 路线 A 的 A2。
+
 > 坑：tag 必须在 `v*` 形状内 —— 推了裸数字 tag（如 `0.0.1`）CD **不会触发**，表现为「tag 推上去了但 ghcr 里没有镜像，服务器 `pull` 报 manifest unknown」。首次发版前建议先推一个预发布 tag（如 `v0.0.2-rc1`）走通全流程。
 
 ## 服务器准备

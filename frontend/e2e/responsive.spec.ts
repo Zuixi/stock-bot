@@ -78,9 +78,9 @@ test.describe("响应式：四档视口下不得横向溢出", () => {
 /**
  * **Tab 级**横向溢出扫描（Phase 3 §4.2b，计划 §4.2 的补充项）。
  *
- * 为什么单列一组：上面那 28 条只覆盖**路由级**布局。`/market` 的 5 个 Tab 是
- * **同一条路由**下的 5 套完全不同的布局，`page.goto("/market")` 只可能落在默认 Tab 上
- * ⇒ 另外 4 个 Tab 的溢出**没有任何门禁守着**。Phase 0 的实测就抓到了活例：
+ * 为什么单列一组：上面那 28 条只覆盖**路由级**布局。`/market` 的 6 个 Tab 是
+ * **同一条路由**下的 6 套完全不同的布局，`page.goto("/market")` 只可能落在默认 Tab 上
+ * ⇒ 另外 5 个 Tab 的溢出**没有任何门禁守着**。Phase 0 的实测就抓到了活例：
  * `/market?tab=moneyflow@390` `scrollWidth = 420 > 390`（成因是
  * `.mf-continuity__tag` 这个 `white-space: nowrap` 的口径 badge 不可压缩，
  * 把 `.mf-continuity__head` → 卡片 → `Col`（`min-width: auto`）一路顶宽；
@@ -93,11 +93,12 @@ const TAB_CASES = [
   { key: "overview", label: "指数总览" },
   { key: "panorama", label: "A股全景" },
   { key: "moneyflow", label: "资金流向" },
+  { key: "lifecycle", label: "热度追踪" },
   { key: "dataface", label: "数据面" },
   { key: "sentiment", label: "短线情绪" },
 ] as const;
 
-test.describe("响应式：/market 五个 Tab 在窄屏下不得横向溢出", () => {
+test.describe("响应式：/market 六个 Tab 在窄屏下不得横向溢出", () => {
   for (const width of [390, 768]) {
     for (const { key, label } of TAB_CASES) {
       test(`/market?tab=${key}（${label}）@${width} 无横向溢出`, async ({ page }) => {
@@ -125,6 +126,30 @@ test.describe("响应式：/market 五个 Tab 在窄屏下不得横向溢出", (
         ).toBeLessThanOrEqual(inner + 1);
       });
     }
+  }
+});
+
+/**
+ * **宽屏**（≥1200px）也要守：`?tab=sentiment` 的 hero 是唯一一个「≥1200px 才切成两栏」的布局
+ * （左温度计 3fr / 右脉搏 2fr），两栏只在宽屏出现 ⇒ 上面的 390/768 门禁**结构上看不到它**。
+ * 实测（2026-11-12）：脉搏本体是「236px 阶段 + 图表」的独立成卡版式，塞进 ~440px 的右栏后
+ * `pulse.scrollWidth = 539 > 442`，把整页顶到 `docScrollWidth 1476 > 1440`
+ * —— 宽屏横向滚动条。断言与窄屏同一条判据，只补两档视口，避免全矩阵翻倍。
+ */
+test.describe("响应式：/market?tab=sentiment 的 hero 两栏在宽屏下不得横向溢出", () => {
+  for (const width of [1280, 1440]) {
+    test(`hero@${width} 无横向溢出`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/market?tab=sentiment", { waitUntil: "domcontentloaded" });
+      await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+      await expect(page.locator(".sentiment-hero"), "hero 未渲染（Tab 没切过去？）").toBeVisible();
+      const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+      const inner = await page.evaluate(() => window.innerWidth);
+      expect(
+        scrollWidth,
+        `hero@${width} 横向溢出（documentElement.scrollWidth = ${scrollWidth}，视口 ${inner}）`
+      ).toBeLessThanOrEqual(inner + 1);
+    });
   }
 });
 

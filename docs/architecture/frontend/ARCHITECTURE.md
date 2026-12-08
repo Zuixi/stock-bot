@@ -73,7 +73,7 @@ frontend/src/
 | `/login` | page | `pages/login`（`LoginPage`） | 公开 | 登录页 |
 | `/admin/users` | page | `pages/admin-users`（`AdminUsersPage`） | `users:manage` | 管理员控制台（PR #15）：开户（角色必选）· 停用/启用 · 角色替换 · 重置密码 · 审计检索。**入口在账户菜单 `UserMenu`，刻意不进顶栏 `NAV_ROOTS`**（IA §1 顶栏 = 10 个一级导航，`check-routes` 断言其条数） |
 | `/change-password` | page | `pages/change-password`（`ChangePasswordPage`） | 需登录 | 强制首登改密页（PR #15）：**只要求登录、不加权限**——首次登录的用户尚无任何业务权限，加权限门禁会把必须改密的人挡在门外 |
-| `/market` | page | `pages/market`（`MarketPage`） | 公开 | 行情台首页 |
+| `/market` | page | `pages/market`（`MarketPage`） | 公开 | 行情台工作台：左侧分区导航（`?tab=overview|panorama|moneyflow|lifecycle|sentiment|dataface`，默认 `overview` 不写参数）+ 右侧**只挂载当前分区**（真过滤，非滚动定位）。改前六分区同页堆叠 ≈12 屏 / 42 卡同挂，改后单分区 2–5 屏；导航仍是 antd `Tabs`，`role=tab`/`aria-selected`/`[data-testid="market-tabs"]` 契约不变 |
 | `/market/global` | page | `pages/market-global`（`MarketGlobalPage`） | 公开 | 全球市场与跨市场标的（S1.3）：按市场分组、五要素齐备；大宗商品/外汇只放「数据源待接入」占位 |
 | `/market/industry` | page | `pages/market-category`（`CategoryPage`） | 公开 | 申万分类浏览（`/market/category` 的 redirect 目标） |
 | `/market/industry/:level1Code` | page | `pages/market-industry-level2`（`IndustryLevel2Page`） | 公开 | 申万一级下钻 |
@@ -93,7 +93,7 @@ frontend/src/
 | `/industry/:industryKey` | page | `pages/industry/workbench`（`IndustryWorkbenchPage`） | `research:read` | 行业投研工作台（`/research/:industryKey` 的 redirect 目标） |
 | `/news` | page | `pages/news`（`NewsPage`） | 公开（免登录） | 资讯；Wave 2 Plan 1 已接入公告 Tab、Plan 2 已接入研报 Tab（均走 `/api/v1/content`），快讯/政策待 Plan 3–4 |
 | `/macro` | page（占位） | `pages/macro`（`MacroPage`） | 待定（当前无门禁） | 宏观分析；占位 |
-| `/sentiment` | page | `pages/sentiment`（`SentimentPage`） | `research:read` | 情绪分析的深度读出台（S1.8–S1.13）：综合指数 hero（读新端点 `/api/v1/market/sentiment/composite`，明示「N/11 条腿 + 生效权重」）+ 9 个模块面板（唯一模块表 `features/sentiment/moduleTable.ts` + 唯一渲染器 `SentimentModulePanel`）；⑧ 散户舆情与 ⑩ 情绪预警与预判按 spec 就地说明未落地。**权限**：IA §1 原列「待定」，该表「分区」列本就写「研究（只读）」，且本页消费受保护的 `/api/v1/metrics/*`（**实测匿名 401、普通交易员 403**）⇒ 取与同为研究层的 `/industry` **同一** `research:read`。曾试过只标 `requiresAuth`，结果是普通登录用户能进页面却读不到任何模块数据（只剩一张"读面未取到"的空表），故改为此值 |
+| `/sentiment` | page | `pages/sentiment`（`SentimentPage`） | `research:read` | 情绪分析的深度读出台（S1.8–S1.13）：综合指数 hero（读新端点 `/api/v1/market/sentiment/composite`，明示「N/11 条腿 + 生效权重」）+ hero 下方近一年走势折线（`CompositeTrendChart`，读 `/api/v1/metrics/series`，NULL 日留断点不插值）+ 9 个模块面板（唯一模块表 `features/sentiment/moduleTable.ts` + 唯一渲染器 `SentimentModulePanel`）；⑧ 散户舆情与 ⑩ 情绪预警与预判按 spec 就地说明未落地。**权限**：IA §1 原列「待定」，该表「分区」列本就写「研究（只读）」，且本页消费受保护的 `/api/v1/metrics/*`（**实测匿名 401、普通交易员 403**）⇒ 取与同为研究层的 `/industry` **同一** `research:read`。曾试过只标 `requiresAuth`，结果是普通登录用户能进页面却读不到任何模块数据（只剩一张"读面未取到"的空表），故改为此值 |
 | `/valuegraph` | page（占位） | `pages/valuegraph`（`ValueGraphPage`） | 待定（当前无门禁） | 价值网图谱；占位 |
 | `/strategy` | page（占位） | `pages/strategy`（`StrategyPage`） | 待定（当前无门禁） | 策略引擎；占位 |
 | `/risk` | page（占位） | `pages/risk`（`RiskPage`） | 待定（当前无门禁） | 风险管理；占位 |
@@ -105,7 +105,7 @@ frontend/src/
 | `/stock/:symbol` | redirect | → `/company/:symbol` | 公开 | 旧路由 |
 | `/research` | redirect | → `/industry` | 公开 | 旧路由；目标路由自身兑现 `research:read` |
 | `/research/:industryKey` | redirect | → `/industry/:industryKey` | 公开 | 旧路由；目标路由自身兑现 `research:read` |
-| `/watchlist` | redirect | → `/me?tab=watchlist` | 公开 | 旧路由；目标路由自身兑现「需登录」 |
+| `/watchlist` | page | `pages/watchlist`（`WatchlistPage`） | 需登录（登录即可） | 自选独立工作台页（redirect 升回真页面）：清单 + 体检入口 + 标签速览；`/me?tab=watchlist` 保留渲染同一面板（Ruling 31） |
 | `/tags` | redirect | → `/me?tab=tags` | 公开 | 旧路由；目标路由自身兑现「需登录」 |
 | `/tags/:tagName` | redirect | → `/me?tab=tags&name=:tagName` | 公开 | 旧路由；`tagName` 由 `RedirectTo` 转义后拼进 query |
 

@@ -1,0 +1,311 @@
+/*
+ * 生命周期表 + 轮次抽屉。
+ *
+ * 色彩纪律：只用 theme.css 已声明的令牌（`--accent` / `--up` / `--regime-hot` /
+ * `--text-secondary` / `--bg-panel` / `--border` / `--mag-0` …），不写死色值 ——
+ * 写死色值在暗色下对比度会掉到 3:1 以下（同 `check-design-tokens.mjs` 记录的旧缺陷）。
+ *
+ * 宽度纪律：390px 视口下不允许出现把页面撑横的元素。分布条与时间轴都用
+ * 百分比 / flex 弹性单位，时间轴溢出时**在条内横向滚动**，不撑开抽屉。
+ */
+
+.lifecycle-table {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 控件行在窄屏换行：四组 Segmented 挤一行会横向溢出 */
+.lifecycle-table__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* ── 年龄分布条 ───────────────────────────────────────────── */
+
+.lifecycle-buckets {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+}
+
+.lifecycle-bucket {
+  display: grid;
+  /* 标签 | 弹性条 | 计数：三列都随容器缩放，无固定像素宽度 */
+  grid-template-columns: 64px minmax(0, 1fr) 32px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.lifecycle-bucket__label {
+  white-space: nowrap;
+}
+
+.lifecycle-bucket__track {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--mag-0);
+  overflow: hidden;
+}
+
+.lifecycle-bucket__bar {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  /* 品牌色淡染：条形是辅助，计数文本才是事实（去掉颜色也能读） */
+  background: var(--accent);
+  opacity: 0.55;
+}
+
+.lifecycle-bucket__count {
+  text-align: right;
+  color: var(--text-primary);
+}
+
+/* ── 表格单元格 ───────────────────────────────────────────── */
+
+.lifecycle-stock {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lifecycle-stock__top {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.lifecycle-stock__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.lifecycle-stock__symbol {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* 阶段徽标：文本必须存在（只用颜色表达阶段对色觉障碍读者等于没信息） */
+.lifecycle-badge {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-panel);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.lifecycle-badge--first,
+.lifecycle-badge--board {
+  color: var(--up);
+}
+
+.lifecycle-badge--broken {
+  color: var(--regime-hot);
+}
+
+.lifecycle-badge--dropped,
+.lifecycle-badge--silent {
+  color: var(--text-secondary);
+}
+
+.lifecycle-round {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.lifecycle-round__text {
+  color: var(--text-primary);
+}
+
+/* 「今天仍在」= 本轮还没凉：用涨色，但不加粗（加重会盖过表头的层级） */
+.lifecycle-round__chip {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-panel);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--up);
+}
+
+.lifecycle-max {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.lifecycle-max__value {
+  color: var(--text-primary);
+}
+
+.lifecycle-max__broken {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* 缺失值（封板时间 / 封单比 / 炸板次数）：虚线底提示"这里有话要说"，
+   文案是「待增强」而不是空白或 `--` —— 空白会被读成 0。 */
+.lifecycle-missing {
+  color: var(--text-secondary);
+  border-bottom: 1px dashed var(--border);
+  cursor: help;
+}
+
+.lifecycle-table__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.lifecycle-table__hint {
+  color: var(--text-secondary);
+}
+
+/* ── 轮次抽屉 ─────────────────────────────────────────────── */
+
+.lifecycle-drawer__title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lifecycle-drawer__title-main {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.lifecycle-drawer__symbol {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+/* episodeId 是 `symbol:start_date` 的机器口径，只作次级标识，弱化但不隐藏 */
+.lifecycle-drawer__episode {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.lifecycle-drawer__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 口径表：auto-fill 让它自己决定列数（390px 下自动落到 2-3 列） */
+.lifecycle-kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 10px 8px;
+  margin: 0;
+}
+
+.lifecycle-kv__item {
+  min-width: 0;
+  cursor: help;
+}
+
+.lifecycle-kv__label {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.lifecycle-kv__value {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.lifecycle-drawer__note {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* 单股时间轴：45 格在 390px 下必然溢出，故在条内横向滚动（不撑开抽屉） */
+.lifecycle-timeline {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  /* 触屏横向滑动不被外层纵向滚动截走 */
+  overscroll-behavior-x: contain;
+}
+
+.lifecycle-timeline__cell {
+  flex: 0 0 20px;
+  height: 22px;
+  border-radius: 3px;
+  background: var(--mag-0);
+  font-family: var(--font-num);
+  font-size: 11px;
+  line-height: 22px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.lifecycle-timeline__cell--limit_up {
+  background: var(--hover);
+  color: var(--up);
+}
+
+.lifecycle-timeline__cell--broken {
+  color: var(--regime-hot);
+}
+
+.lifecycle-timeline__cell--dropped {
+  color: var(--text-secondary);
+}
+
+.lifecycle-timeline__cell--none {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.lifecycle-drawer__legend {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.lifecycle-drawer__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.lifecycle-drawer__footer-note {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 480px) {
+  .lifecycle-bucket {
+    grid-template-columns: 56px minmax(0, 1fr) 28px;
+  }
+}

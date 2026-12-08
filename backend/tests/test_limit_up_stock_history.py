@@ -225,9 +225,7 @@ def patch_repo(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.asyncio
 async def test_service_no_fact_rows_falls_back_to_quote_date(patch_repo) -> None:
-    fake = patch_repo(
-        _FakeRepo(fact_date=None, quote_date=D3, trade_dates=DATES, facts=[])
-    )
+    fake = patch_repo(_FakeRepo(fact_date=None, quote_date=D3, trade_dates=DATES, facts=[]))
     payload = await svc.get_stock_history(object(), days=20, min_streak=2, limit=300)  # type: ignore[arg-type]
 
     assert payload["as_of"] == D3

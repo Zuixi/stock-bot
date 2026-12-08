@@ -24,6 +24,9 @@ from app.models.industry_research import (
     IndustrySignal,
 )
 from app.models.journal import DecisionJournalEntry, DecisionJournalReview
+
+# 跌停事实表（P5）：与 market_limit_up_stock_daily 镜像；导入以纳入 metadata（alembic 需要）
+from app.models.limit_down import MarketLimitDownStockDaily  # noqa: F401
 from app.models.market_data import (  # noqa: F401
     Announcement,
     BlockTrade,

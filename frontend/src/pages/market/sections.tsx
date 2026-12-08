@@ -56,7 +56,7 @@ import { NewStockBoard } from "@/features/concept";
  * 用户看到的是「页面崩溃、拿不到任何数据」。现在卡级异常 = 卡级告警条 + 重试。
  * 注：这是兵信（防扩散），不是免罪符 —— 渲染层仍然必须对 null 做空合并。
  */
-const cardFallback =
+export const cardFallback =
   (title: string) =>
   (error: Error, reset: () => void) => (
     <Alert
@@ -242,10 +242,28 @@ export function DatafaceSection() {
 }
 
 /**
- * 短线情绪分区：五个端点各自 `useQuery`，单点失败不牵连邻区。
+ * 短线情绪分区：各端点各自 `useQuery`，单点失败不牵连邻区。
  * 情绪周期日历（market_sentiment_daily）只喂温度计的环比 chip 与趋势线，缺失不阻断主数据。
  * 梯队/申万 L3/昨日涨停/次新股四块各自降级，卡头 `asof` 独立（梯队/次新用 as_of，昨日用 as_of_prev）。
  * 每张数据卡按各自端点的 `degradedReason` 独立门禁，避免降级态仍展示不完整数据。
+ *
+ * ## 两张卡的去重决策（短线情绪 10 卡 / 实测 ~4,845px → 8 卡）
+ *
+ * ① **「情绪脉搏」+「情绪温度计」合并成一张 hero 卡「情绪脉冲」**。两者本来就是**同一批口径**
+ *   （同一份涨停池 KPI / 同一份 `market_sentiment_daily`）的当日视图与趋势视图，此前各自
+ *   占一张整卡：读者要上下滚动才能把「今天多少」和「这算高还是低」对起来，中间还夹着两套
+ *   卡头、两条「数据截至」。合并后当日瓦片在左、趋势在右（窄屏单栏、温度计在上），
+ *   一个卡头、一条 as_of、一个降级门禁 —— 去掉的是重复的口径陈述，不是「看着更整齐」。
+ *
+ * ② **「热度股追踪」(`HeatStockMatrix`) 移出本分区**。它与「热度追踪」Tab 的「生命周期」
+ *   是同一个能力（连板高度 × 持续天数的读法）的两个入口，而两个入口各带一套读法控件
+ *   （本分区的天数/连板阈值 vs 生命周期页的轮次切片），于是同一个事实能读出两种口径 ——
+ *   用户没有任何线索判断「哪张是对的」。能力已迁入生命周期页的轮次抽屉（那边带轮次上下文，
+ *   是更强的入口），本分区不再保留第二份。**代价（已知并接受）**：日频连板矩阵的
+ *   at-a-glance 需要多一次点击（「热度追踪」Tab → 轮次抽屉）。
+ *
+ * 顺序即优先级：hero（今天怎么样）→ 连板梯队（当下结构）→ 申万三级最高板 / 昨日涨停
+ * （结构的分维拆解）→ 次新股（边缘情绪），自上而下就是读者的追问顺序。
  *
  * 双口径（Task 13）：顶部「盘中 / 收盘」切换。**默认收盘**（首屏与历史行为一致）；
  * 切盘中后三张涨停卡带 `mode=intraday` 重取、卡头透传后端 `as_of_label`，并在梯队上方
@@ -315,7 +333,7 @@ export function SentimentSection() {
   const intradayFallback = Boolean(ladder.data?.intradayFallback);
   return (
     <MarketSection
-      title="短线情绪（温度计 · 连板梯队 · 昨日涨停 · 次新股）"
+      title="短线情绪（情绪脉冲 · 连板梯队 · 昨日涨停 · 次新股）"
       id={sectionAnchor("sentiment")}
       testId={sectionAnchor("sentiment")}
       dimensionStrip={
@@ -345,14 +363,12 @@ export function SentimentSection() {
       }
     >
       <Row gutter={[16, 16]}>
-        <Col span={24}>
-          <ErrorBoundary fallback={cardFallback("情绪脉搏")}>
-            <SentimentPulse />
-          </ErrorBoundary>
-        </Col>
+        {/* hero：当日在瓦片（温度计）、趋势在脉搏 —— 同一批口径的两张视图合成一张卡，
+            一个卡头 as_of、一个降级门禁（理由见本组件顶部 ①）。两栏/单栏切换全在
+            `market.css` 的 `.sentiment-hero*`：≥1200px 左温度计 3fr / 右脉搏 2fr，窄屏单栏。 */}
         <Col span={24}>
           <SectionCard
-            title="情绪温度计"
+            title="情绪脉冲"
             asof={ladder.data?.asOf}
             quality={ladder.data?.asOfQuality}
             note={ladder.data?.asOfLabel}
@@ -360,17 +376,26 @@ export function SentimentSection() {
             {degraded ? (
               <DegradedNotice reason={degraded} />
             ) : (
-              <ErrorBoundary fallback={cardFallback("情绪温度计")}>
-                <SentimentThermometer
-                  kpis={ladder.data?.kpis}
-                  history={calendar.data ?? []}
-                  asOf={ladder.data?.asOf}
-                  trends={trends.data}
-                  // 收盘口径才有可回放的历史（`market_sentiment_daily` 由盘后任务写入）；
-                  // 盘中口径不落库，点进去只会看到另一套口径的旧序列，故不可点。
-                  metricHref={isIntraday ? undefined : (key) => `/market/sentiment/${key}`}
-                />
-              </ErrorBoundary>
+              <div className="sentiment-hero">
+                <div className="sentiment-hero__thermo">
+                  <ErrorBoundary fallback={cardFallback("情绪温度计")}>
+                    <SentimentThermometer
+                      kpis={ladder.data?.kpis}
+                      history={calendar.data ?? []}
+                      asOf={ladder.data?.asOf}
+                      trends={trends.data}
+                      // 收盘口径才有可回放的历史（`market_sentiment_daily` 由盘后任务写入）；
+                      // 盘中口径不落库，点进去只会看到另一套口径的旧序列，故不可点。
+                      metricHref={isIntraday ? undefined : (key) => `/market/sentiment/${key}`}
+                    />
+                  </ErrorBoundary>
+                </div>
+                <div className="sentiment-hero__pulse">
+                  <ErrorBoundary fallback={cardFallback("情绪脉搏")}>
+                    <SentimentPulse />
+                  </ErrorBoundary>
+                </div>
+              </div>
             )}
           </SectionCard>
         </Col>

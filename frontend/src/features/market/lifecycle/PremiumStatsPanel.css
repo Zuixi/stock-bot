@@ -1,0 +1,190 @@
+/* 次日表现：封板时间 × 板高的胜率/溢价矩阵。
+ *
+ * 颜色只用令牌：热度底色是 `var(--up)` + 不透明度（`--heat`，由格子内联写入的档位值），
+ * 这样明暗主题各自的 `--up` 自动生效，组件里不写任何色值。
+ * 矩阵在自己的 `overflow-x: auto` 容器里滚动（min-width 480px），窄屏不会把页面撑宽。 */
+
+.prem {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.prem__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.prem__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.prem__range {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.prem__state {
+  display: flex;
+  justify-content: center;
+  padding: 32px 0;
+}
+
+/* ── overall 摘要 chips ─────────────────────────────────────────────── */
+.prem__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.prem__chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.prem__chip-label {
+  color: var(--text-secondary);
+}
+
+.prem__chip-value {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* ── 矩阵 ──────────────────────────────────────────────────────────── */
+.prem__scroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.prem__matrix {
+  width: 100%;
+  min-width: 480px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.prem__corner,
+.prem__colhead {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.prem__corner {
+  text-align: left;
+  border-right: 1px solid var(--border);
+}
+
+.prem__colhead {
+  text-align: right;
+}
+
+.prem__rowhead {
+  padding: 6px 8px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.prem__cell {
+  position: relative;
+  --heat: 0;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+  min-width: 82px;
+}
+
+/* 热度色块：整格铺一层 `--up`，透明度就是档位（0.06 / 0.12 / 0.2）。
+ * 用伪元素而不是直接背景，是为了让文字保持原色（透明度不叠加到字上）。 */
+.prem__cell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--up);
+  opacity: var(--heat);
+  pointer-events: none;
+}
+
+.prem__cell > * {
+  position: relative;
+}
+
+.prem__win {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.prem__sub {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+/* 小样本（n < 20）：虚线框 + 数字退回次要色，形状先于颜色表达"别当真" */
+/* 小样本：**整格去热度 + 数值弱化 + 虚线框**。
+ * 只弱化胜率数字不够：n=1 的 100% 配着满格热度底色时，视觉上仍是"最强格子"，
+ * 而那正是最危险的一格（1 个样本得出的 100% 胜率没有决策价值）。 */
+.prem__cell--low {
+  border: 1px dashed var(--border);
+  --heat: 0;
+  /* 「样本少」是 `::after` 绝对定位在右上角（top:2px）。格子内容只有 6px 上内边距，
+   * 实测徽标会压在「胜率」数字上（`63%` 与 `样本少` 叠字，`100%` 那格最明显）。
+   * 这里给徽标让出一条 11px 的带，只在低样本格生效——正常格的行高不变。 */
+  padding-top: 17px;
+}
+
+.prem__cell--low .prem__win,
+.prem__cell--low .prem__sub {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.prem__cell--low::after {
+  content: "样本少";
+  position: absolute;
+  right: 4px;
+  top: 2px;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--text-secondary);
+  opacity: 0.75;
+}
+
+.prem__missing {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.prem__note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
