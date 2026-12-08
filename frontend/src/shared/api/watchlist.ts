@@ -28,38 +28,26 @@ export interface AddWatchlistItemPayload {
   sort_order?: number | null;
 }
 
-export function fetchWatchlists(): Promise<Watchlist[]> {
-  return apiGet<Watchlist[]>("/api/v1/watchlists");
-}
+const wlOpts = (watchlistId?: string) => ({ params: watchlistId ? { watchlist_id: watchlistId } : undefined });
 
-export function addWatchlistItem(
+export const fetchWatchlists = (): Promise<Watchlist[]> => apiGet<Watchlist[]>("/api/v1/watchlists");
+
+export const addWatchlistItem = (
   payload: AddWatchlistItemPayload,
   watchlistId?: string
-): Promise<WatchlistItem> {
-  return apiPost<WatchlistItem>(
-    "/api/v1/watchlists/items",
-    payload,
-    { params: watchlistId ? { watchlist_id: watchlistId } : undefined }
-  );
-}
+): Promise<WatchlistItem> => apiPost<WatchlistItem>("/api/v1/watchlists/items", payload, wlOpts(watchlistId));
 
-export function removeWatchlistItem(
+export const removeWatchlistItem = (
   symbol: string,
   watchlistId?: string
-): Promise<{ deleted: boolean; symbol: string }> {
-  return apiDelete<{ deleted: boolean; symbol: string }>(
+): Promise<{ deleted: boolean; symbol: string }> =>
+  apiDelete<{ deleted: boolean; symbol: string }>(
     `/api/v1/watchlists/items/${encodeURIComponent(symbol)}`,
-    { params: watchlistId ? { watchlist_id: watchlistId } : undefined }
+    wlOpts(watchlistId)
   );
-}
 
-export function reorderWatchlistItems(
+export const reorderWatchlistItems = (
   symbols: string[],
   watchlistId?: string
-): Promise<{ success: boolean }> {
-  return apiPut<{ success: boolean }>(
-    "/api/v1/watchlists/items/reorder",
-    { symbols },
-    { params: watchlistId ? { watchlist_id: watchlistId } : undefined }
-  );
-}
+): Promise<{ success: boolean }> =>
+  apiPut<{ success: boolean }>("/api/v1/watchlists/items/reorder", { symbols }, wlOpts(watchlistId));

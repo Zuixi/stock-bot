@@ -1,44 +1,29 @@
 """User Watchlist and WatchlistItem ORM models."""
 
-import uuid
-from datetime import datetime
+from __future__ import annotations
 
-from sqlalchemy import (
-    Boolean,
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-    UniqueConstraint,
-    func,
-)
+import uuid
+
+from sqlalchemy import Boolean, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.models import _types as t
 
 
 class UserWatchlist(Base):
-    """User watchlist container (supports multiple named lists per user)."""
-
     __tablename__ = "user_watchlists"
-    __table_args__ = (
-        UniqueConstraint("user_id", "name", name="uq_user_watchlist_name"),
-        Index("idx_user_watchlists_user_id", "user_id"),
+    __table_args__ = t.tbl(
+        "u:uq_user_watchlist_name:user_id,name i:idx_user_watchlists_user_id:user_id"
     )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    name: Mapped[str] = mapped_column(String(64), nullable=False, default="默认自选")
+    id: Mapped[t.UuidPK]
+    user_id: Mapped[t.UuidCol]
+    name: Mapped[str] = t.src("默认自选", 64)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
-
-    items: Mapped[list["UserWatchlistItem"]] = relationship(
+    created_at: Mapped[t.CreatedAt]
+    updated_at: Mapped[t.UpdatedAt]
+    items: Mapped[list[UserWatchlistItem]] = relationship(
         "UserWatchlistItem",
         back_populates="watchlist",
         cascade="all, delete-orphan",
@@ -47,26 +32,19 @@ class UserWatchlist(Base):
 
 
 class UserWatchlistItem(Base):
-    """Individual stock item within a user's watchlist."""
-
     __tablename__ = "user_watchlist_items"
-    __table_args__ = (
-        UniqueConstraint("watchlist_id", "symbol", name="uq_watchlist_item_symbol"),
-        Index("idx_watchlist_items_watchlist_id", "watchlist_id"),
-        Index("idx_watchlist_items_symbol", "symbol"),
+    __table_args__ = t.tbl(
+        "u:uq_watchlist_item_symbol:watchlist_id,symbol "
+        "i:idx_watchlist_items_watchlist_id:watchlist_id i:idx_watchlist_items_symbol:symbol"
     )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[t.UuidPK]
     watchlist_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("user_watchlists.id", ondelete="CASCADE"), nullable=False
     )
-    symbol: Mapped[str] = mapped_column(String(10), nullable=False)
-    exchange: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
-    )
-
-    watchlist: Mapped["UserWatchlist"] = relationship("UserWatchlist", back_populates="items")
+    symbol: Mapped[t.Str10]
+    exchange: Mapped[t.OptStr32]
+    sort_order: Mapped[t.Int0]
+    notes: Mapped[t.OptText]
+    created_at: Mapped[t.CreatedAt]
+    updated_at: Mapped[t.UpdatedAt]
+    watchlist: Mapped[UserWatchlist] = relationship("UserWatchlist", back_populates="items")

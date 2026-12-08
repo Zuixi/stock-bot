@@ -44,15 +44,10 @@ async def get_mq_channel() -> AbstractRobustChannel:
         ch = cast(AbstractRobustChannel, await conn.channel())
         _channel = ch
         await ch.set_qos(prefetch_count=10)
-        exchange = await ch.declare_exchange(
-            settings.rabbitmq_exchange,
-            ExchangeType.TOPIC,
-            durable=True,
-        )
-        for queue_name in QUEUES.values():
-            queue = await ch.declare_queue(queue_name, durable=True)
-            routing_key = queue_name.replace("stock_bot.", "")
-            await queue.bind(exchange, routing_key=routing_key)
+        ex = await ch.declare_exchange(settings.rabbitmq_exchange, ExchangeType.TOPIC, durable=True)
+        for qname in QUEUES.values():
+            q = await ch.declare_queue(qname, durable=True)
+            await q.bind(ex, routing_key=qname.replace("stock_bot.", ""))
     return cast(AbstractRobustChannel, _channel)
 
 
@@ -67,16 +62,11 @@ async def close_mq_connection() -> None:
 
 
 async def publish_message(routing_key: str, payload: dict) -> None:
-    """Publish a JSON message to the topic exchange."""
     channel = await get_mq_channel()
     exchange = await channel.get_exchange(settings.rabbitmq_exchange)
-
     body = json.dumps(
-        {**payload, "published_at": datetime.now(UTC).isoformat()},
-        ensure_ascii=False,
-        default=str,
+        {**payload, "published_at": datetime.now(UTC).isoformat()}, ensure_ascii=False, default=str
     ).encode()
-
     await exchange.publish(
         Message(body=body, content_type="application/json", delivery_mode=2),
         routing_key=routing_key,

@@ -15,7 +15,7 @@ from app.config import settings
 
 
 class Base(DeclarativeBase):
-    """Declarative base for all ORM models."""
+    pass
 
 
 engine: AsyncEngine = create_async_engine(
@@ -25,16 +25,12 @@ engine: AsyncEngine = create_async_engine(
     echo=settings.app_debug,
     pool_pre_ping=True,
 )
-
 async_session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
-    bind=engine,
-    expire_on_commit=False,
-    autoflush=False,
+    bind=engine, expire_on_commit=False, autoflush=False
 )
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency: yield an async database session."""
     async with async_session_factory() as session:
         try:
             yield session
@@ -45,6 +41,5 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def get_connection() -> AsyncGenerator[AsyncConnection, None]:
-    """Yield a raw async connection (for DDL / migrations)."""
     async with engine.begin() as conn:
         yield conn

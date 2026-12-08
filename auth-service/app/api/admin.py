@@ -1,55 +1,35 @@
-"""Admin console API (ADR 0010).
-
-Every route carries its own permission dependency and every state-changing
-route carries the session-bound CSRF check. ``ADMIN_ROUTES`` below mirrors
-the routes for the parameterized guard tests; ``test_api_admin.py`` asserts
-the two sets are equal, so a new route without a guard entry turns the
-suite red instead of silently escaping coverage.
-"""
+"""Admin console API (ADR 0010)."""
 
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
+from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import (
-    DbDep,
-    RedisDep,
-    SessionUserDep,
-    extract_client_meta,
-    require_permission,
-    verify_session_csrf,
-)
-from app.models.audit import AuthAuditEvent
-from app.models.rbac import AuthRole
-from app.models.user import AuthUser
-from app.schemas.admin import (
-    AdminUserOut,
-    AuditEventOut,
-    AuditPageParams,
-    PagedResponse,
-    ProvisionUserRequest,
-    ProvisionUserResponse,
-    ReplaceRolesRequest,
-    ResetPasswordResponse,
-    RoleOut,
-    SuspendRequest,
-    UserPageParams,
-)
-from app.services.admin_service import AdminService
-from app.services.auth_service import get_role_permission_pairs, load_user
+from app import schemas as sc
+from app.api.deps import DbDep, RedisDep, SessionUserDep, require_permission, verify_session_csrf
+from app.core import http_error
+from app.core.crypto import hash_password
+from app.core.user_status import password_credential
+from app.models import AuthAuditEvent, AuthCredential, AuthRole, AuthUser, AuthUserRole
+from app.services import auth_service as svc
 from app.services.session_service import SessionService
 
 router = APIRouter(prefix="/auth/admin", tags=["Admin"])
-
 CSRF = Depends(verify_session_csrf)
+_MANAGE, _ROLES, _AUDIT = (
+    require_permission("users:manage"),
+    require_permission("roles:manage"),
+    require_permission("audit:read"),
+)
+_audit = svc.record_audit_event
 
-# (method, path, required permission, state-changing?) — the parameterized
-# guard tests iterate this table; keep it in sync with the routes below.
+# (method, path, required permission, state-changing?) — mirrored by test_api_admin.py.
 ADMIN_ROUTES: list[tuple[str, str, str, bool]] = [
     ("GET", "/auth/admin/users", "users:manage", False),
     ("GET", "/auth/admin/users/{user_id}", "users:manage", False),
@@ -63,280 +43,217 @@ ADMIN_ROUTES: list[tuple[str, str, str, bool]] = [
 ]
 
 
-async def _permissions_by_role(db: AsyncSession, role_ids: set[str]) -> dict[str, list[str]]:
-    """role_id -> permission codes for a whole page of users, in one query."""
+async def _perms_by_role(db: AsyncSession, role_ids: set[str]) -> dict[str, list[str]]:
     grouped: dict[str, list[str]] = {}
-    for role_id, permission_id in await get_role_permission_pairs(db, role_ids):
-        grouped.setdefault(role_id, []).append(permission_id)
+    for rid, pid in await svc.get_role_permission_pairs(db, role_ids):
+        grouped.setdefault(rid, []).append(pid)
     return grouped
 
 
-def _user_out(user: AuthUser, permissions: list[str]) -> AdminUserOut:
-    """Pure mapper — permissions arrive precomputed so callers can batch."""
-    role_ids = sorted(ur.role_id for ur in user.user_roles)
-    pwd = next((c for c in user.credentials if c.auth_type == "password"), None)
-    return AdminUserOut(
-        id=user.id,
-        username=user.username,
-        email=user.email,
-        display_name=user.display_name,
-        status=user.status,
-        status_reason=user.status_reason,
-        is_superuser=user.is_superuser,
-        must_change_password=bool(pwd and pwd.must_change_password),
-        roles=role_ids,
-        permissions=permissions,
-        last_login_at=user.last_login_at,
-        created_at=user.created_at,
+def _to_admin_out(user: AuthUser, by_role: dict[str, list[str]]) -> sc.AdminUserOut:
+    roles = sorted(ur.role_id for ur in user.user_roles)
+    return svc.build_user_out(
+        user, roles, sorted({p for r in roles for p in by_role.get(r, [])}), sc.AdminUserOut
     )
 
 
-def _merge_permissions(user: AuthUser, by_role: dict[str, list[str]]) -> list[str]:
-    """Flatten a user's roles into a sorted permission list."""
-    return sorted({p for ur in user.user_roles for p in by_role.get(ur.role_id, [])})
+async def _detail(db: AsyncSession, user_id: uuid.UUID) -> sc.AdminUserOut:
+    user = await svc.load_user(db, user_id)
+    return _to_admin_out(user, await _perms_by_role(db, {ur.role_id for ur in user.user_roles}))
 
 
-async def _detail(db: AsyncSession, user_id: uuid.UUID) -> AdminUserOut:
-    """Load one user and map it — single permission query, via the shared loader."""
-    user = await load_user(db, user_id)
-    by_role = await _permissions_by_role(db, {ur.role_id for ur in user.user_roles})
-    return _user_out(user, _merge_permissions(user, by_role))
+def _not_self(acting: AuthUser, target: AuthUser) -> None:
+    if acting.id == target.id:
+        raise http_error(409, "INVALID_OPERATION", "不能对自己执行该操作")
 
 
-@router.get(
-    "/users",
-    response_model=PagedResponse[AdminUserOut],
-    summary="List users (status filter; search; badge = page_size=1 total)",
-    dependencies=[require_permission("users:manage")],
-)
+async def _paginate(
+    db: AsyncSession, model: Any, conds: list[Any], params: sc.PageParams, *opts: Any
+) -> tuple[list[Any], int]:
+    total = (await db.execute(select(func.count()).select_from(model).where(*conds))).scalar_one()
+    q = select(model).options(*opts).where(*conds).order_by(model.created_at.desc())
+    res = await db.execute(q.offset(params.offset).limit(params.page_size))
+    return list(res.scalars().unique().all()), total
+
+
+@router.get("/users", response_model=sc.PagedResponse[sc.AdminUserOut], dependencies=[_MANAGE])
 async def list_users(
     db: DbDep,
-    params: UserPageParams = Depends(),
-) -> PagedResponse[AdminUserOut]:
-    conds = []
-    if params.status:
-        conds.append(AuthUser.status == params.status)
-    if params.q:
-        like = f"%{params.q.lower()}%"
+    status: str | None = None,
+    q: str | None = Query(default=None, max_length=128),
+    params: sc.PageParams = Depends(),
+) -> sc.PagedResponse[sc.AdminUserOut]:
+    conds: list[Any] = [AuthUser.status == status] if status else []
+    if q:
+        like = f"%{q.lower()}%"
         conds.append(
             func.lower(AuthUser.username).like(like) | func.lower(AuthUser.email).like(like)
         )
-
-    count_stmt = select(func.count()).select_from(AuthUser)
-    list_stmt = (
-        select(AuthUser)
-        .options(selectinload(AuthUser.credentials), selectinload(AuthUser.user_roles))
-        .order_by(AuthUser.created_at.desc())
+    users, total = await _paginate(
+        db,
+        AuthUser,
+        conds,
+        params,
+        selectinload(AuthUser.credentials),
+        selectinload(AuthUser.user_roles),
     )
-    if conds:
-        count_stmt = count_stmt.where(*conds)
-        list_stmt = list_stmt.where(*conds)
-
-    total = (await db.execute(count_stmt)).scalar_one()
-    users = (
-        (await db.execute(list_stmt.offset(params.offset).limit(params.page_size)))
-        .scalars()
-        .unique()
-        .all()
-    )
-    # One permission query for the whole page instead of one per row.
-    by_role = await _permissions_by_role(db, {ur.role_id for u in users for ur in u.user_roles})
-    items = [_user_out(u, _merge_permissions(u, by_role)) for u in users]
-    return PagedResponse.build(items, total, params)
+    by_role = await _perms_by_role(db, {ur.role_id for u in users for ur in u.user_roles})
+    return sc.PagedResponse.build([_to_admin_out(u, by_role) for u in users], total, params)
 
 
-@router.get(
-    "/users/{user_id}",
-    response_model=AdminUserOut,
-    summary="User detail (audit trail: /auth/admin/audit?user_id=)",
-    dependencies=[require_permission("users:manage")],
-)
-async def get_user(user_id: uuid.UUID, db: DbDep) -> AdminUserOut:
+@router.get("/users/{user_id}", response_model=sc.AdminUserOut, dependencies=[_MANAGE])
+async def get_user(user_id: uuid.UUID, db: DbDep) -> sc.AdminUserOut:
     return await _detail(db, user_id)
 
 
 @router.post(
-    "/users",
-    response_model=ProvisionUserResponse,
-    summary="Provision a user (invite-only onboarding; roles required non-empty)",
-    status_code=201,
-    dependencies=[require_permission("users:manage"), CSRF],
+    "/users", response_model=sc.ProvisionUserResponse, status_code=201, dependencies=[_MANAGE, CSRF]
 )
 async def provision_user(
-    req: ProvisionUserRequest,
-    request: Request,
-    db: DbDep,
-    redis: RedisDep,
-    acting: SessionUserDep,
-) -> ProvisionUserResponse:
-    ip, ua = extract_client_meta(request)
-    user, temp_password, expires_at = await AdminService(SessionService(redis)).provision_user(
+    req: sc.ProvisionUserRequest, request: Request, db: DbDep, acting: SessionUserDep
+) -> sc.ProvisionUserResponse:
+    user, pw, exp = await svc.provision_user(
         db,
         username=req.username,
-        email=req.email,
+        email=str(req.email),
         display_name=req.display_name,
         roles=req.roles,
         acting_user=acting,
-        ip_address=ip,
-        user_agent=ua,
-        trace_id=getattr(request.state, "trace_id", None),
+        request=request,
     )
-    return ProvisionUserResponse(
-        user=await _detail(db, user.id),
-        initial_password=temp_password,
-        expires_at=expires_at,
+    return sc.ProvisionUserResponse(
+        user=await _detail(db, user.id), initial_password=pw, expires_at=exp
     )
 
 
 @router.post(
-    "/users/{user_id}/suspend",
-    response_model=AdminUserOut,
-    summary="Suspend an active user (revokes all sessions)",
-    dependencies=[require_permission("users:manage"), CSRF],
+    "/users/{user_id}/suspend", response_model=sc.AdminUserOut, dependencies=[_MANAGE, CSRF]
 )
 async def suspend_user(
     user_id: uuid.UUID,
-    req: SuspendRequest,
+    req: sc.SuspendRequest,
     request: Request,
     db: DbDep,
     redis: RedisDep,
     acting: SessionUserDep,
-) -> AdminUserOut:
-    ip, _ = extract_client_meta(request)
-    await AdminService(SessionService(redis)).suspend_user(
-        db,
-        target_id=user_id,
-        acting=acting,
-        reason=req.reason,
-        ip_address=ip,
-        trace_id=getattr(request.state, "trace_id", None),
-    )
+) -> sc.AdminUserOut:
+    target = await svc.load_user(db, user_id)
+    _not_self(acting, target)
+    if target.status != "active":
+        raise http_error(
+            409, "INVALID_STATE_TRANSITION", f"仅 active 用户可停用（当前 {target.status}）"
+        )
+    before, target.status, target.status_reason = target.status, "suspended", req.reason
+    await db.commit()
+    await SessionService(redis).revoke_all_user_sessions(db, target.id)
+    info = {"target_user_id": str(target.id), "before": before, "reason": req.reason}
+    await _audit(db, "auth.user.suspended", "SUCCESS", acting.id, request, info)
     return await _detail(db, user_id)
 
 
 @router.post(
-    "/users/{user_id}/reactivate",
-    response_model=AdminUserOut,
-    summary="Reactivate a suspended user",
-    dependencies=[require_permission("users:manage"), CSRF],
+    "/users/{user_id}/reactivate", response_model=sc.AdminUserOut, dependencies=[_MANAGE, CSRF]
 )
 async def reactivate_user(
-    user_id: uuid.UUID,
-    request: Request,
-    db: DbDep,
-    redis: RedisDep,
-    acting: SessionUserDep,
-) -> AdminUserOut:
-    ip, _ = extract_client_meta(request)
-    await AdminService(SessionService(redis)).reactivate_user(
+    user_id: uuid.UUID, request: Request, db: DbDep, acting: SessionUserDep
+) -> sc.AdminUserOut:
+    target = await svc.load_user(db, user_id)
+    if target.status != "suspended":
+        raise http_error(
+            409, "INVALID_STATE_TRANSITION", f"仅 suspended 用户可重新启用（当前 {target.status}）"
+        )
+    target.status, target.status_reason = "active", None
+    target.failed_attempts, target.locked_until = 0, None
+    await db.commit()
+    await _audit(
         db,
-        target_id=user_id,
-        acting=acting,
-        ip_address=ip,
-        trace_id=getattr(request.state, "trace_id", None),
+        "auth.user.reactivated",
+        "SUCCESS",
+        acting.id,
+        request,
+        {"target_user_id": str(target.id)},
     )
     return await _detail(db, user_id)
 
 
-@router.put(
-    "/users/{user_id}/roles",
-    response_model=AdminUserOut,
-    summary="Replace a user's role set (revokes all sessions)",
-    dependencies=[require_permission("roles:manage"), CSRF],
-)
+@router.put("/users/{user_id}/roles", response_model=sc.AdminUserOut, dependencies=[_ROLES, CSRF])
 async def replace_roles(
     user_id: uuid.UUID,
-    req: ReplaceRolesRequest,
+    req: sc.ReplaceRolesRequest,
     request: Request,
     db: DbDep,
     redis: RedisDep,
     acting: SessionUserDep,
-) -> AdminUserOut:
-    ip, _ = extract_client_meta(request)
-    await AdminService(SessionService(redis)).replace_roles(
-        db,
-        target_id=user_id,
-        roles=req.roles,
-        acting=acting,
-        ip_address=ip,
-        trace_id=getattr(request.state, "trace_id", None),
+) -> sc.AdminUserOut:
+    target = await svc.load_user(db, user_id)
+    _not_self(acting, target)
+    await svc.ensure_roles_exist(db, req.roles)
+    existing = list(target.user_roles)
+    current, wanted = {u.role_id for u in existing}, set(req.roles)
+    for ur in existing:
+        if ur.role_id not in wanted:
+            await db.delete(ur)
+    db.add_all(
+        [
+            AuthUserRole(user_id=target.id, role_id=r, assigned_by=acting.id)
+            for r in wanted - current
+        ]
     )
+    await db.commit()
+    await SessionService(redis).revoke_all_user_sessions(db, target.id)
+    info = {"target_user_id": str(target.id), "before": sorted(current), "after": sorted(req.roles)}
+    await _audit(db, "auth.user.roles.changed", "SUCCESS", acting.id, request, info)
     return await _detail(db, user_id)
 
 
 @router.post(
     "/users/{user_id}/reset-password",
-    response_model=ResetPasswordResponse,
-    summary="Issue a fresh temp password (revokes all sessions)",
-    dependencies=[require_permission("users:manage"), CSRF],
+    response_model=sc.ResetPasswordResponse,
+    dependencies=[_MANAGE, CSRF],
 )
 async def reset_password(
-    user_id: uuid.UUID,
-    request: Request,
-    db: DbDep,
-    redis: RedisDep,
-    acting: SessionUserDep,
-) -> ResetPasswordResponse:
-    ip, _ = extract_client_meta(request)
-    user, temp_password, expires_at = await AdminService(SessionService(redis)).reset_password(
-        db,
-        target_id=user_id,
-        acting=acting,
-        ip_address=ip,
-        trace_id=getattr(request.state, "trace_id", None),
-    )
-    return ResetPasswordResponse(
-        user=await _detail(db, user.id),
-        initial_password=temp_password,
-        expires_at=expires_at,
+    user_id: uuid.UUID, request: Request, db: DbDep, redis: RedisDep, acting: SessionUserDep
+) -> sc.ResetPasswordResponse:
+    target = await svc.load_user(db, user_id)
+    pw, exp = svc.issue_temp_password()
+    cred = password_credential(target)
+    if cred is None:
+        cred = AuthCredential(user_id=target.id)
+        db.add(cred)
+    cred.password_hash, cred.password_updated_at = hash_password(pw), datetime.now(UTC)
+    cred.must_change_password, cred.temp_password_expires_at = True, exp
+    await db.commit()
+    await SessionService(redis).revoke_all_user_sessions(db, target.id)
+    info = {"target_user_id": str(target.id), "temp_password_expires_at": exp.isoformat()}
+    await _audit(db, "auth.user.password.reset", "SUCCESS", acting.id, request, info)
+    return sc.ResetPasswordResponse(
+        user=await _detail(db, target.id), initial_password=pw, expires_at=exp
     )
 
 
-@router.get(
-    "/roles",
-    response_model=list[RoleOut],
-    summary="Read-only role -> permission matrix (drives the provisioning dropdown)",
-    dependencies=[require_permission("users:manage")],
-)
-async def list_roles(db: DbDep) -> list[RoleOut]:
+@router.get("/roles", response_model=list[sc.RoleOut], dependencies=[_MANAGE])
+async def list_roles(db: DbDep) -> list[sc.RoleOut]:
     roles = (await db.execute(select(AuthRole).order_by(AuthRole.id))).scalars().all()
-    perms_by_role = await _permissions_by_role(db, {r.id for r in roles})
+    by_role = await _perms_by_role(db, {r.id for r in roles})
     return [
-        RoleOut(
-            id=r.id,
-            name=r.name,
-            description=r.description,
-            is_system=r.is_system,
-            permissions=sorted(perms_by_role.get(r.id, [])),
+        sc.RoleOut.model_validate(r).model_copy(
+            update={"permissions": sorted(by_role.get(r.id, []))}
         )
         for r in roles
     ]
 
 
-@router.get(
-    "/audit",
-    response_model=PagedResponse[AuditEventOut],
-    summary="Search audit events",
-    dependencies=[require_permission("audit:read")],
-)
+@router.get("/audit", response_model=sc.PagedResponse[sc.AuditEventOut], dependencies=[_AUDIT])
 async def list_audit(
-    db: DbDep, params: AuditPageParams = Depends()
-) -> PagedResponse[AuditEventOut]:
-    conds = []
-    if params.user_id:
-        conds.append(AuthAuditEvent.user_id == params.user_id)
-    if params.event_type:
-        conds.append(AuthAuditEvent.event_type == params.event_type)
-
-    count_stmt = select(func.count()).select_from(AuthAuditEvent)
-    list_stmt = select(AuthAuditEvent).order_by(AuthAuditEvent.created_at.desc())
-    if conds:
-        count_stmt = count_stmt.where(*conds)
-        list_stmt = list_stmt.where(*conds)
-
-    total = (await db.execute(count_stmt)).scalar_one()
-    rows = (
-        (await db.execute(list_stmt.offset(params.offset).limit(params.page_size))).scalars().all()
-    )
-    items = [AuditEventOut.model_validate(r) for r in rows]
-    return PagedResponse.build(items, total, params)
+    db: DbDep,
+    user_id: uuid.UUID | None = None,
+    event_type: str | None = None,
+    params: sc.PageParams = Depends(),
+) -> sc.PagedResponse[sc.AuditEventOut]:
+    conds: list[Any] = []
+    if user_id:
+        conds.append(AuthAuditEvent.user_id == user_id)
+    if event_type:
+        conds.append(AuthAuditEvent.event_type == event_type)
+    rows, total = await _paginate(db, AuthAuditEvent, conds, params)
+    return sc.PagedResponse.build([sc.AuditEventOut.model_validate(r) for r in rows], total, params)

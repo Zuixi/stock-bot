@@ -4,6 +4,8 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
+from app.schemas.common import ExSym, ExSymName
+
 
 class MetricValueOut(BaseModel):
     value: float | None = None
@@ -14,10 +16,7 @@ class MetricValueOut(BaseModel):
     source: str | None = None
 
 
-class FinancialSummaryOut(BaseModel):
-    exchange: str
-    symbol: str
-    name: str
+class FinancialSummaryOut(ExSymName):
     latest_period: date | None = None
     report_type: str | None = None
     ann_date: date | None = None
@@ -74,10 +73,7 @@ class CashFlowOut(BaseModel):
     c_cash_equ_end_period: float | None = None
 
 
-class FinancialStatementsOut(BaseModel):
-    exchange: str
-    symbol: str
-    name: str
+class FinancialStatementsOut(ExSymName):
     periods: list[ReportPeriodOut] = Field(default_factory=list)
     income_statement: list[IncomeStatementOut] = Field(default_factory=list)
     balance_sheet: list[BalanceSheetOut] = Field(default_factory=list)
@@ -91,9 +87,7 @@ class MetricHistoryPoint(BaseModel):
     quality: str | None = None
 
 
-class MetricHistoryOut(BaseModel):
-    exchange: str
-    symbol: str
+class MetricHistoryOut(ExSym):
     metric_key: str
     unit: str | None = None
     points: list[MetricHistoryPoint] = Field(default_factory=list)
@@ -106,9 +100,7 @@ class ValuationStatsOut(BaseModel):
     sample_count: int = 0
 
 
-class ValuationHistoryOut(BaseModel):
-    exchange: str
-    symbol: str
+class ValuationHistoryOut(ExSym):
     metric: str
     range: str
     as_of: datetime | None = None

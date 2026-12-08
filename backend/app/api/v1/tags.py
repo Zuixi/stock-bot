@@ -1,51 +1,45 @@
-"""User-defined tags global endpoints with user isolation.
+"""User-defined tags global endpoints."""
 
-Routes:
-    GET  /api/v1/tags              - List all tags with stock counts for current user
-    GET  /api/v1/tags/{tag_name}/stocks - List stocks for a given tag for current user
-"""
+from __future__ import annotations
+
+from typing import Any
 
 from fastapi import APIRouter
 
 from app.api.deps import CacheDep, CurrentUserDep, DbDep
 from app.schemas.stock import StockOut, TagSummary
-from app.services import user_tag_service
+from app.services import user_tag_service as uts
 
 router = APIRouter()
 
 
-@router.get("", response_model=list[TagSummary])
-async def list_all_tags(
-    db: DbDep,
-    cache: CacheDep,
-    user: CurrentUserDep,
-) -> list[TagSummary]:
-    """List all user-defined tags with stock counts for current user."""
-    assert user.user_id is not None
-    cache_key = f"user:{user.user_id}:tags:all"
-    cached = await cache.get(cache_key)
-    if cached:
-        return [TagSummary(**t) for t in cached]
+async def _cached_list(
+    cache: CacheDep, key: str, cls: type[Any], fetch: Any, **dump: Any
+) -> list[Any]:
+    if cached := await cache.get(key):
+        return [cls(**r) for r in cached]
+    res = await fetch()
+    await cache.set(key, [r.model_dump(**dump) for r in res], ttl=300)
+    return list(res)
 
-    tags = await user_tag_service.list_all_tags(db, user.user_id)
-    await cache.set(cache_key, [t.model_dump() for t in tags], ttl=300)
-    return tags
+
+@router.get("", response_model=list[TagSummary])
+async def list_all_tags(db: DbDep, cache: CacheDep, user: CurrentUserDep) -> list[TagSummary]:
+    assert user.user_id is not None
+    return await _cached_list(
+        cache,
+        f"user:{user.user_id}:tags:all",
+        TagSummary,
+        lambda: uts.list_all_tags(db, user.user_id),
+    )
 
 
 @router.get("/{tag_name}/stocks", response_model=list[StockOut])
 async def get_stocks_by_tag(
-    tag_name: str,
-    db: DbDep,
-    cache: CacheDep,
-    user: CurrentUserDep,
+    tag_name: str, db: DbDep, cache: CacheDep, user: CurrentUserDep
 ) -> list[StockOut]:
-    """List all stocks that have the given tag for current user."""
     assert user.user_id is not None
-    cache_key = f"user:{user.user_id}:tags:stocks:{tag_name}"
-    cached = await cache.get(cache_key)
-    if cached:
-        return [StockOut(**s) for s in cached]
-
-    stocks = await user_tag_service.get_stocks_by_tag(db, user.user_id, tag_name)
-    await cache.set(cache_key, [s.model_dump(mode="json") for s in stocks], ttl=300)
-    return stocks
+    k = f"user:{user.user_id}:tags:stocks:{tag_name}"
+    return await _cached_list(
+        cache, k, StockOut, lambda: uts.get_stocks_by_tag(db, user.user_id, tag_name), mode="json"
+    )

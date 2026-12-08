@@ -1,115 +1,212 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Tabs, Typography } from "antd";
+import { Alert, Button, Card, Col, Row, Segmented, Tabs, Typography } from "antd";
+import { useQuery } from "@tanstack/react-query";
+import { DegradedNotice, ErrorBoundary, SectionCard } from "@/shared/ui";
 import {
-  DatafaceSection,
-  MoneyflowSection,
-  OverviewSection,
-  PanoramaSection,
-  SentimentSection,
-  sectionAnchor,
-} from "./sections";
+  fetchLimitUpLadder, fetchSectorLimitUp, fetchSentimentCalendar,
+  fetchSentimentIntraday, fetchSentimentTrends, fetchYesterdayLimitUp,
+  type SentimentMode,
+} from "@/shared/api/limitUp";
+import { fetchNewStocks } from "@/shared/api/concept";
+import {
+  GlobalMarketBoard, CoreIndexCards, DistributionChart, SectorHeatmap,
+  SectorMoneyflowCard, MarketMoneyflowCard, NorthboundCard, HotSectors,
+  MarketDataBoard, MarketSection, SwIndustryGrid, SentimentThermometer,
+  SentimentPulse, MarketPanoramaPulse, SentimentIntradayChart,
+  LimitUpLadder, SwL3LimitUpBoard, YesterdayLimitUp,
+} from "@/features/market/components";
+import { useMarketPolling } from "@/features/market/hooks/useMarketPolling";
+import { useMarketPanorama } from "@/features/market/hooks/useMarketPanorama";
+import { NewStockBoard } from "@/features/concept";
 import "./market.css";
 
-/**
- * 行情中心（P1-1 第二轮：页级 Tab 的**内容**改为五个独立分区**堆叠**，Tab 条降级为分区导航）。
- *
- * 对标（owner 批准的竞品形态）：行情页 = 一堆各自独立的分区，每个分区自带本地维度条与
- * 自己的口径，**一屏读到多个视角**，而不是把四个视角藏在页级 Tab 后面（一次只看一个）。
- *
- * ⚠️ **契约（不许破）**：`?tab=<key>` 仍是"当前分区"的唯一真相，导航仍是 antd `Tabs`
- * （`role="tab"` + `aria-selected` + `.ant-tabs-nav .ant-tabs-tab` 的 DOM 形态）。原因不是
- * 懒得改，而是**四个既有 spec 就钉在这套契约上**：
- * - `e2e/marketLayout.spec.ts` 按 `TABS` 逐个点 `[data-testid="market-tabs"]` 里的 `role=tab`，
- *   并从 `.ant-tabs-nav .ant-tabs-tab` 读 labels 核对副标题同源；
- * - `e2e/marketDataFace.spec.ts` / `e2e/marketTrends.spec.ts` 用 `getByRole("tab", {name})` 切分区；
- * - `e2e/limitUpSentiment.spec.ts` 全 8 例 `goto("/market")` + 点「短线情绪」+ 断 `aria-selected`；
- * - `e2e/responsive.spec.ts` 扫 `/market?tab={overview,panorama,moneyflow,dataface,sentiment}`。
- * 所以本轮**保留 Tab 机制本身**，只把它的**面板（children）搬空**：内容改为堆叠的分区，
- * Tab 只负责"高亮 + 滚到那个分区"。`?tab=` 因此仍是可分享/可回退的 URL 状态
- * （返回键回到原分区的既有契约不变）。
- *
- * 默认分区不写参数：保住既有 `navigate("/market")` 与 `toHaveURL(/\/market$/)` 的语义；
- * `replace` 避免每点一次就往返回栈塞一条。
- */
-const SECTION_KEYS = ["overview", "panorama", "moneyflow", "dataface", "sentiment"] as const;
-type SectionKey = (typeof SECTION_KEYS)[number];
-
-/** 分区导航（label 与分区标题**分层**：导航是"去哪一块"，分区标题是"这块是什么"）。 */
-const NAV: Array<{ key: SectionKey; label: string }> = [
+const NAV = [
   { key: "overview", label: "指数总览" },
   { key: "panorama", label: "A股全景" },
   { key: "moneyflow", label: "资金流向" },
   { key: "dataface", label: "数据面" },
   { key: "sentiment", label: "短线情绪" },
-];
+] as const;
+type SectionKey = (typeof NAV)[number]["key"];
+const PANO_RANGES = [20, 60, 120, 250] as const;
+const anchor = (k: string) => `market-section-${k}`;
 
-const isSectionKey = (value: string | null): value is SectionKey =>
-  value != null && (SECTION_KEYS as readonly string[]).includes(value);
+const cardFallback = (title: string) => (error: Error, reset: () => void) => (
+  <Alert type="error" showIcon message={`${title}渲染失败`} description={error.message || "组件渲染发生异常"} action={<Button size="small" onClick={reset}>重试</Button>} />
+);
+
+function PanoramaSection() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const raw = Number(searchParams.get("pano"));
+  const panoDays: number = (PANO_RANGES as readonly number[]).includes(raw) ? raw : 60;
+  const setPanoDays = (next: number) => {
+    const p = new URLSearchParams(searchParams);
+    p.set("pano", String(next));
+    setSearchParams(p, { replace: true });
+  };
+  const { data: panorama, isLoading, isError } = useMarketPanorama(panoDays);
+
+  return (
+    <MarketSection
+      title="A股全景（广度 · 结构 · 资金）" id={anchor("panorama")} testId={anchor("panorama")}
+      dimensionStrip={
+        <>
+          <span>① 涨跌分布 · 全市场 11 桶</span>
+          <span>② 板块热力图 · 行业板块（市值加权）</span>
+          <span>③ 板块主力资金流 · 末完整日净流入 Top10</span>
+          <span>④ 申万行业网格 · 31 个一级行业（点整格下钻）</span>
+          <span>⑤ A股热门板块 · 行业/概念榜（点条目看成分股）</span>
+        </>
+      }
+    >
+      <MarketPanoramaPulse data={panorama} isLoading={isLoading} isError={isError} days={panoDays} onDaysChange={setPanoDays} />
+      <Row gutter={[16, 16]}>
+        <Col xs={24} md={12} xl={8}><DistributionChart panorama={panorama} /></Col>
+        <Col xs={24} md={12} xl={8}><SectorHeatmap previousDate={panorama?.breadth.previous?.tradeDate ?? null} /></Col>
+        <Col xs={24} md={12} xl={8}><SectorMoneyflowCard variant="compact" /></Col>
+        <Col span={24}><Card title="申万行业网格" size="small"><SwIndustryGrid industries={panorama?.industries} /></Card></Col>
+        <Col span={24}><HotSectors /></Col>
+      </Row>
+    </MarketSection>
+  );
+}
+
+function SentimentSection() {
+  const [mode, setMode] = useState<SentimentMode>("close");
+  const isIntraday = mode === "intraday";
+  const { refetchInterval } = useMarketPolling("session");
+  const stale = isIntraday ? 30_000 : 60_000;
+
+  const ladder = useQuery({ queryKey: ["market", "limit-up-ladder", mode], queryFn: () => fetchLimitUpLadder(undefined, 10, mode), staleTime: stale, refetchInterval });
+  const sectors = useQuery({ queryKey: ["market", "sector-limit-up", mode], queryFn: () => fetchSectorLimitUp(undefined, undefined, mode), staleTime: stale, refetchInterval });
+  const yesterday = useQuery({ queryKey: ["market", "yesterday-limit-up", mode], queryFn: () => fetchYesterdayLimitUp(undefined, mode), staleTime: stale, refetchInterval });
+  const intraday = useQuery({ queryKey: ["market", "sentiment-intraday"], queryFn: () => fetchSentimentIntraday(), staleTime: 30_000, refetchInterval, enabled: isIntraday });
+  const calendar = useQuery({ queryKey: ["market", "sentiment-calendar", 30], queryFn: () => fetchSentimentCalendar(30), staleTime: 300_000, refetchInterval });
+  const trends = useQuery({ queryKey: ["market", "sentiment-trends", 250], queryFn: () => fetchSentimentTrends(250), staleTime: 300_000, refetchInterval });
+  const newStocks = useQuery({ queryKey: ["new-stocks"], queryFn: () => fetchNewStocks(), staleTime: 60_000 });
+
+  const degraded = ladder.data?.degradedReason;
+  const intradayFallback = Boolean(ladder.data?.intradayFallback);
+
+  return (
+    <MarketSection
+      title="短线情绪（温度计 · 连板梯队 · 昨日涨停 · 次新股）" id={anchor("sentiment")} testId={anchor("sentiment")}
+      dimensionStrip={
+        <div className="sentiment-mode-switch" data-testid="sentiment-mode-switch">
+          <Segmented<SentimentMode> size="small" value={mode} onChange={setMode} options={[{ label: "收盘", value: "close" }, { label: "盘中", value: "intraday" }]} />
+          <span className="sentiment-mode-switch__hint" data-testid="sentiment-mode-hint" data-fallback={isIntraday && intradayFallback ? "true" : "false"}>
+            {isIntraday
+              ? intradayFallback
+                ? `盘中池不可用 · 已回落到 ${ladder.data?.asOf ?? "最近完整交易日"} 收盘口径`
+                : "盘中口径（今日涨停池 · 30 秒刷新 · 不落库）"
+              : "收盘口径（本地自算 · 可回放 · 点任一指标看历史）"}
+          </span>
+        </div>
+      }
+    >
+      <Row gutter={[16, 16]}>
+        <Col span={24}><ErrorBoundary fallback={cardFallback("情绪脉搏")}><SentimentPulse /></ErrorBoundary></Col>
+        <Col span={24}>
+          <SectionCard title="情绪温度计" asof={ladder.data?.asOf} quality={ladder.data?.asOfQuality} note={ladder.data?.asOfLabel}>
+            {degraded ? <DegradedNotice reason={degraded} /> : (
+              <ErrorBoundary fallback={cardFallback("情绪温度计")}>
+                <SentimentThermometer
+                  kpis={ladder.data?.kpis} history={calendar.data ?? []} asOf={ladder.data?.asOf} trends={trends.data}
+                  metricHref={isIntraday ? undefined : (key) => `/market/sentiment/${key}`}
+                />
+              </ErrorBoundary>
+            )}
+          </SectionCard>
+        </Col>
+        <Col span={24}>
+          <SectionCard title="连板梯队" asof={ladder.data?.asOf} quality={ladder.data?.asOfQuality}>
+            {isIntraday && !intradayFallback && (
+              <ErrorBoundary fallback={cardFallback("盘中分时")}><SentimentIntradayChart points={intraday.data ?? []} /></ErrorBoundary>
+            )}
+            <ErrorBoundary fallback={cardFallback("连板梯队")}>
+              <LimitUpLadder echelons={ladder.data?.echelons ?? []} degraded={Boolean(degraded)} />
+            </ErrorBoundary>
+          </SectionCard>
+        </Col>
+        <Col xs={24} xl={12}>
+          <SectionCard title={isIntraday ? "盘中板块（涨停池口径）" : "申万三级最高板"} asof={sectors.data?.asOf} quality={sectors.data?.asOfQuality}>
+            <ErrorBoundary fallback={cardFallback("盘中板块")}>
+              <SwL3LimitUpBoard data={sectors.data} degraded={Boolean(sectors.data?.degradedReason)} />
+            </ErrorBoundary>
+          </SectionCard>
+        </Col>
+        <Col xs={24} xl={12}>
+          <SectionCard title="昨日涨停今日表现" asof={yesterday.data?.asOf} quality={yesterday.data?.asOfQuality}>
+            <ErrorBoundary fallback={cardFallback("昨日涨停")}>
+              <YesterdayLimitUp data={yesterday.data} degraded={Boolean(yesterday.data?.degradedReason)} />
+            </ErrorBoundary>
+          </SectionCard>
+        </Col>
+        <Col span={24}>
+          <SectionCard title="次新股情绪" asof={newStocks.data?.as_of}>
+            <ErrorBoundary fallback={cardFallback("次新股情绪")}>
+              <NewStockBoard data={newStocks.data} degraded={Boolean(newStocks.data?.degraded_reason)} />
+            </ErrorBoundary>
+          </SectionCard>
+        </Col>
+      </Row>
+    </MarketSection>
+  );
+}
 
 export default function MarketPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  // 认不出的 `?tab=`（手改 URL / 旧链接）一律落回默认分区，不渲染空白页
   const raw = searchParams.get("tab");
-  const tab: SectionKey = isSectionKey(raw) ? raw : "overview";
-  const setTab = (key: string) =>
-    setSearchParams(key === "overview" ? {} : { tab: key }, { replace: true });
-
-  // 分区导航的**动作语义**：切分区 = 滚到那个分区（内容本来就都在屏上）。
-  // 首帧（深链 `?tab=sentiment`）直接就位；之后由用户点击触发的切换用平滑滚动，
-  // 让"跳到哪一块"这件事在视觉上留下痕迹（瞬时跳变读不出来）。
+  const tab: SectionKey = NAV.some((n) => n.key === raw) ? (raw as SectionKey) : "overview";
   const firstRun = useRef(true);
+
   useEffect(() => {
-    document
-      .getElementById(sectionAnchor(tab))
-      ?.scrollIntoView({ behavior: firstRun.current ? "auto" : "smooth", block: "start" });
+    document.getElementById(anchor(tab))?.scrollIntoView({ behavior: firstRun.current ? "auto" : "smooth", block: "start" });
     firstRun.current = false;
   }, [tab]);
 
   return (
     <div className="market-page">
       <div className="market-page-head">
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          行情中心
-        </Typography.Title>
-        {/* Phase 1 §W2.3：副标题**由导航 labels 推导**，不再手写字面量。
-            此前是「全球指数 · A股全景 · 资金流向 · 龙虎榜/大宗/解禁/回购」——与 Tab 各说各话
-            （第一项 Tab 叫「指数总览」不叫「全球指数」，末项把三个 Tab 塞成一句）。
-            同一个列表渲染两处时必须同源，否则加/删分区后副标题必然漂移。 */}
-        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-          {NAV.map((i) => i.label).join(" · ")}
-        </Typography.Text>
-        {/* Phase 1 §W2.1 的工作台补偿入口：数据版图整块迁出工作台后（它钉在每个 Tab 底部，
-            5 个 Tab 各看一遍），这里留一行入口链到独立页 `/market/data-sources`。
-            12 = 只读巡检域数（实测 8；取计划 §2.1 的 12 会让这行说谎，故按实测 8 写）。
-            ⚠️ **刻意不写供应商名**：计划 §2.1 原稿是「数据覆盖 12 个域 · TuShare/东财 · 查看来源 →」，
-            但 `e2e/marketTrust.spec.ts`「公开页不披露数据来源 › /market 整页不得出现供应商名称」
-            机械断言 `/market` 正文不得出现 TuShare/东财/巨潮/AKShare —— 那是**既有的、被测试守住的
-            产品口径**（数据源构成属竞争资产）。计划那句若照抄就会当场转红；两者冲突时以既有门禁为准，
-            故这行去掉供应商名。来源明细仍在独立页（那里也不再按厂商署名，只给表名/域名的实测读数）。 */}
-        <Link className="market-page-head__sources" to="/market/data-sources">
-          数据覆盖 8 个域 · 查看来源 →
-        </Link>
-        {/* 2026-10-20 监管异动雷达入口：独立页（`/market` 的 5 个 Tab 不动） */}
-        <Link className="market-page-head__link" to="/market/regulatory">
-          监管异动雷达 →
-        </Link>
+        <Typography.Title level={4} style={{ margin: 0 }}>行情中心</Typography.Title>
+        <Typography.Text type="secondary" style={{ fontSize: 13 }}>{NAV.map((i) => i.label).join(" · ")}</Typography.Text>
+        <Link className="market-page-head__sources" to="/market/data-sources">数据覆盖 8 个域 · 查看来源 →</Link>
+        <Link className="market-page-head__link" to="/market/regulatory">监管异动雷达 →</Link>
       </div>
 
-      {/* 分区导航：`Tabs` 只留标签条（items 无 children ⇒ 不渲染任何面板），
-          内容由下面的五个分区各自渲染。sticky 见 market.css（长页里导航一直可用）。 */}
       <Tabs
-        className="market-page__nav"
-        data-testid="market-tabs"
-        activeKey={tab}
-        onChange={setTab}
+        className="market-page__nav" data-testid="market-tabs" activeKey={tab}
+        onChange={(k) => setSearchParams(k === "overview" ? {} : { tab: k }, { replace: true })}
         items={NAV.map(({ key, label }) => ({ key, label }))}
       />
 
-      <OverviewSection />
+      <MarketSection
+        title="指数总览（全球盘面 → A股基准）" id={anchor("overview")} testId={anchor("overview")}
+        dimensionStrip={<><span>① 全球指数 · 亚洲/美洲分组（卡内切换）</span><span>② A股核心指数 · 6 大宽基（纯实时，不印日级口径）</span></>}
+      >
+        <Row gutter={[16, 16]}>
+          <Col span={24}><GlobalMarketBoard /></Col>
+          <Col span={24}><CoreIndexCards /></Col>
+        </Row>
+      </MarketSection>
+
       <PanoramaSection />
-      <MoneyflowSection />
-      <DatafaceSection />
+
+      <MarketSection
+        title="资金流向（大盘合成 → 北向）" id={anchor("moneyflow")} testId={anchor("moneyflow")}
+        dimensionStrip={<><span>① 大盘资金流 · 沪深两市合成 · 近 30 日</span><span>② 北向资金 · 盘后成交额口径（停更与否由卡内自证）</span></>}
+      >
+        <Row gutter={[16, 16]}>
+          <Col xs={24} lg={12}><MarketMoneyflowCard /></Col>
+          <Col xs={24} lg={12}><NorthboundCard /></Col>
+        </Row>
+      </MarketSection>
+
+      <MarketSection title="数据面（龙虎榜 · 大宗 · 解禁 · 回购 · 公告）" id={anchor("dataface")} testId={anchor("dataface")} extra={<span>五个视图在卡内切换</span>}>
+        <Row gutter={[16, 16]}><Col span={24}><MarketDataBoard /></Col></Row>
+      </MarketSection>
+
       <SentimentSection />
     </div>
   );

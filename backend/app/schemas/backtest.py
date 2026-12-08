@@ -5,12 +5,12 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
+
+from app.schemas.common import OrmModel, PopByName
 
 
-class SplitRange(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class SplitRange(PopByName):
     from_: date = Field(alias="from")
     to: date
 
@@ -31,9 +31,7 @@ class BacktestIn(BaseModel):
     split: SplitSpec
 
 
-class BacktestOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
+class BacktestOut(OrmModel):
     id: int
     rule_key: str
     rule_version: str

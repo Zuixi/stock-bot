@@ -1,19 +1,32 @@
 """Task repository: create and update async task state."""
 
+from __future__ import annotations
+
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.task import Task
+from app.repositories._pg import DB, get_by_pk_fn, scalars_all
+
+get_task = get_by_pk_fn(Task)
+
+
+def _conds(task_type: str | None, status: str | None) -> list[Any]:
+    return [
+        c
+        for c in (
+            Task.type == task_type if task_type else None,
+            Task.status == status if status else None,
+        )
+        if c is not None
+    ]
 
 
 async def create_task(
-    db: AsyncSession,
-    task_type: str,
-    payload: dict | None,
-    requested_by: uuid.UUID | None = None,
+    db: DB, task_type: str, payload: dict[str, Any] | None, requested_by: uuid.UUID | None = None
 ) -> Task:
     task = Task(type=task_type, payload=payload, status="pending", requested_by=requested_by)
     db.add(task)
@@ -21,62 +34,39 @@ async def create_task(
     return task
 
 
-async def get_task(db: AsyncSession, task_id: uuid.UUID) -> Task | None:
-    return await db.get(Task, task_id)
-
-
 async def update_task_status(
-    db: AsyncSession,
+    db: DB,
     task_id: uuid.UUID,
     status: str,
     progress: int | None = None,
-    result: dict | None = None,
+    result: dict[str, Any] | None = None,
     error: str | None = None,
 ) -> Task | None:
-    task = await db.get(Task, task_id)
-    if task is None:
+    if (task := await db.get(Task, task_id)) is None:
         return None
-
     task.status = status
-    if progress is not None:
-        task.progress = progress
-    if result is not None:
-        task.result = result
-    if error is not None:
-        task.error = error
+    for attr, val in (("progress", progress), ("result", result), ("error", error)):
+        if val is not None:
+            setattr(task, attr, val)
     if status == "running" and task.started_at is None:
         task.started_at = datetime.now(UTC)
     if status in ("completed", "failed", "cancelled"):
         task.finished_at = datetime.now(UTC)
-
     await db.flush()
     return task
 
 
 async def list_tasks(
-    db: AsyncSession,
+    db: DB,
     task_type: str | None = None,
     status: str | None = None,
     offset: int = 0,
     limit: int = 20,
 ) -> list[Task]:
-    stmt = select(Task).order_by(Task.created_at.desc()).offset(offset).limit(limit)
-    if task_type:
-        stmt = stmt.where(Task.type == task_type)
-    if status:
-        stmt = stmt.where(Task.status == status)
-    result = await db.execute(stmt)
-    return list(result.scalars().all())
+    q = select(Task).where(*_conds(task_type, status)).order_by(Task.created_at.desc())
+    return await scalars_all(db, q.offset(offset).limit(limit))
 
 
-async def count_tasks(
-    db: AsyncSession,
-    task_type: str | None = None,
-    status: str | None = None,
-) -> int:
-    stmt = select(func.count()).select_from(Task)
-    if task_type:
-        stmt = stmt.where(Task.type == task_type)
-    if status:
-        stmt = stmt.where(Task.status == status)
-    return (await db.execute(stmt)).scalar_one()
+async def count_tasks(db: DB, task_type: str | None = None, status: str | None = None) -> int:
+    q = select(func.count()).select_from(Task).where(*_conds(task_type, status))
+    return (await db.execute(q)).scalar_one()

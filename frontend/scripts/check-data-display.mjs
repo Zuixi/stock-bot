@@ -1,15 +1,5 @@
 #!/usr/bin/env node
-/**
- * check-data-display — 防止新增「页面手写数字格式化」的棘轮门禁（P7/T7.5）。
- *
- * 约定（docs/architecture/frontend/ARCHITECTURE.md §4）：数值展示走
- * `shared/ui/NumberText · ChangeText · DeltaText`，页面不手写 `toFixed`。
- * 存量 54 个文件已登记在 `scripts/data-display-baseline.json`，只允许减少、不允许新增。
- *
- * 用法：
- *   node scripts/check-data-display.mjs           # CI / self_review
- *   node scripts/check-data-display.mjs --update  # 清理存量后刷新基线
- */
+// check-data-display — 防止新增页面手写 toFixed 的棘轮门禁（--update 刷新基线）。
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -18,28 +8,17 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
 const BASELINE = resolve(HERE, "data-display-baseline.json");
-const PATTERN = "toFixed(";
-const SCAN_DIRS = ["src/pages", "src/features"];
 
-function offenders() {
-  const out = execFileSync("grep", ["-rl", PATTERN, ...SCAN_DIRS], {
-    cwd: ROOT,
-    encoding: "utf8",
-  });
-  return [...new Set(out.split("\n").filter(Boolean))].sort();
-}
+const out = execFileSync("grep", ["-rl", "toFixed(", "src/pages", "src/features"], { cwd: ROOT, encoding: "utf8" });
+const found = [...new Set(out.split("\n").filter(Boolean))].sort();
 
-const update = process.argv.includes("--update");
-const found = offenders();
-
-if (update) {
+if (process.argv.includes("--update")) {
   writeFileSync(BASELINE, JSON.stringify({ allow: found }, null, 2) + "\n");
   console.log(`✔ baseline updated: ${found.length} files`);
   process.exit(0);
 }
 
-const baseline = JSON.parse(readFileSync(BASELINE, "utf8"));
-const allowed = new Set(baseline.allow ?? []);
+const allowed = new Set(JSON.parse(readFileSync(BASELINE, "utf8")).allow ?? []);
 const added = found.filter((file) => !allowed.has(file));
 
 if (added.length > 0) {

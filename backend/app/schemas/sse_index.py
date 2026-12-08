@@ -4,8 +4,10 @@ from datetime import date, datetime
 
 from pydantic import BaseModel
 
+from app.schemas.common import OrmModel
 
-class SseSnapshotOut(BaseModel):
+
+class SseSnapshotOut(OrmModel):
     code: str
     name: str
     last: float
@@ -16,8 +18,6 @@ class SseSnapshotOut(BaseModel):
     chg_rate: float | None = None
     collect_time: datetime
     trade_date: date
-
-    model_config = {"from_attributes": True}
 
 
 class SseIntradayPoint(BaseModel):
@@ -38,7 +38,5 @@ class BackfillRequest(BaseModel):
     end_date: date
 
 
-class BackfillResponse(BaseModel):
+class BackfillResponse(BackfillRequest):
     message: str
-    start_date: date
-    end_date: date

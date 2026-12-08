@@ -1,73 +1,39 @@
 """Cluster endpoints: runs, distribution, members, explanations."""
 
+from __future__ import annotations
+
 import uuid
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import CacheDep, DbDep
-from app.core.exceptions import not_found_response
-from app.schemas.cluster import (
-    ClusterDistributionOut,
-    ClusterExplanationOut,
-    ClusteringRunOut,
-    ClusterMemberOut,
-)
+from app.api._routes import mount_gets
+from app.api.deps import DbDep, PageSz
+from app.schemas import cluster as sc
 from app.schemas.common import PagedResponse, PageParams
-from app.services import cluster_service
+from app.services import cluster_service as cs
 
-router = APIRouter()
-
-
-@router.get("/runs", response_model=list[ClusteringRunOut])
-async def list_runs(
-    db: DbDep,
-    cache: CacheDep,
-    limit: int = Query(default=20, ge=1, le=100),
-) -> list[ClusteringRunOut]:
-    return await cluster_service.list_runs(db, cache, limit)
-
-
-@router.get("/{run_id}", response_model=ClusteringRunOut)
-async def get_run(
-    run_id: uuid.UUID,
-    db: DbDep,
-    cache: CacheDep,
-) -> ClusteringRunOut:
-    result = await cluster_service.get_run(db, cache, run_id)
-    if result is None:
-        raise not_found_response("ClusteringRun", str(run_id))
-    return result
+router, _NS = APIRouter(), globals()
+mount_gets(
+    router,
+    _NS,
+    {"c": cs, "s": sc},
+    """
+limit /runs list_runs c. s.ClusteringRunOut 20:1:100 l
+id404 /{run_id} get_run c. s.ClusteringRunOut ClusteringRun -
+id404 /{run_id}/distribution get_distribution c. s.ClusterDistributionOut ClusteringRun -
+id404 /{run_id}/explanations list_explanations c. s.ClusterExplanationOut - l
+""",
+)
 
 
-@router.get("/{run_id}/distribution", response_model=ClusterDistributionOut)
-async def get_distribution(
-    run_id: uuid.UUID,
-    db: DbDep,
-    cache: CacheDep,
-) -> ClusterDistributionOut:
-    result = await cluster_service.get_distribution(db, cache, run_id)
-    if result is None:
-        raise not_found_response("ClusteringRun", str(run_id))
-    return result
-
-
-@router.get("/{run_id}/members/{label}", response_model=PagedResponse[ClusterMemberOut])
+@router.get("/{run_id}/members/{label}", response_model=PagedResponse[sc.ClusterMemberOut])
 async def get_members(
     run_id: uuid.UUID,
     label: int,
     db: DbDep,
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=200),
-) -> PagedResponse[ClusterMemberOut]:
-    page_params = PageParams(page=page, page_size=page_size)
-    items, total = await cluster_service.get_members(db, run_id, label, page_params)
-    return PagedResponse.build(items=items, total=total, params=page_params)
-
-
-@router.get("/{run_id}/explanations", response_model=list[ClusterExplanationOut])
-async def list_explanations(
-    run_id: uuid.UUID,
-    db: DbDep,
-    cache: CacheDep,
-) -> list[ClusterExplanationOut]:
-    return await cluster_service.list_explanations(db, cache, run_id)
+    page_size: PageSz = 20,
+) -> PagedResponse[sc.ClusterMemberOut]:
+    pp = PageParams(page=page, page_size=page_size)
+    items, total = await cs.get_members(db, run_id, label, pp)
+    return PagedResponse.build(items=items, total=total, params=pp)

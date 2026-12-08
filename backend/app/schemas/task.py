@@ -6,8 +6,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.common import OrmModel
 
-class TaskOut(BaseModel):
+
+class _OptDateRange(BaseModel):
+    start_date: str | None = None
+    end_date: str | None = None
+
+
+class TaskOut(OrmModel):
     id: uuid.UUID
     type: str
     status: str
@@ -19,8 +26,6 @@ class TaskOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
-
-    model_config = {"from_attributes": True}
 
 
 class TaskListParams(BaseModel):
@@ -35,23 +40,18 @@ class FetchUniverseRequest(BaseModel):
     include_details: bool = True
 
 
-class FetchQuotesRequest(BaseModel):
+class FetchQuotesRequest(_OptDateRange):
     exchange: str | None = None
     symbols: list[str] | None = None
-    start_date: str | None = None
-    end_date: str | None = None
 
 
-class FetchDailyBasicRequest(BaseModel):
-    start_date: str | None = None
-    end_date: str | None = None
+class FetchDailyBasicRequest(_OptDateRange):
+    pass
 
 
-class FetchFinancialRequest(BaseModel):
+class FetchFinancialRequest(_OptDateRange):
     exchange: str
     symbol: str
-    start_date: str | None = None
-    end_date: str | None = None
 
 
 class RunClusteringRequest(BaseModel):
@@ -92,9 +92,6 @@ MarketDataJobType = Literal[
     "limit_up_stock_facts",
     "concept_members",
     "reconcile",
-    # scope=`market` 的派生指标（§S1.7–§S1.13）收敛：与定时轨道挂在同一对账之后的
-    # `derived_metrics_service.converge`。params: target(yyyy-mm-dd 可选) /
-    # legs(逗号分隔或列表，可选) / window(交易日数，可选)。
     "market_metrics",
 ]
 

@@ -39,21 +39,17 @@ stock_bot/
 
 ## 环境变量配置
 
-**两个 env 文件，角色不同，别混用一个**（混用会让鉴权/网关类变量静默回落到开发默认值）：
+**统一使用根目录单个 `.env` 文件**（不再需要单独维护 `backend/.env`）：
 
-| 文件 | 谁读它 | 放什么 |
-|------|-------|--------|
-| 根目录 `.env` | **docker compose 的 `${VAR}` 插值**（**只有这些键真正生效**）：`APP_ENV`、**`QSTOCK_DOMAIN`（必填，Caddy 用它签发证书；未设置时 compose 直接报错退出）**、`AUTH_JWT_PRIVATE_KEY_PEM`/`AUTH_JWT_PUBLIC_KEY_PEM`、`INTERNAL_API_TOKEN`、`AUTH_COOKIE_SECURE`、`AUTH_TRUST_FORWARDED_FOR`、`ASSERTION_CACHE_TTL`、`JWT_ISSUER`/`JWT_AUDIENCE`、`RABBITMQ_DEFAULT_USER`/`_PASS` | 鉴权/网关/消息队列契约（其余键如 `POSTGRES_*`/`REDIS_*`/`SESSION_*` 在 compose 里**并未引用**，填了也不生效） |
-| `backend/.env` | api / worker / scheduler 容器的 `env_file`（`docker-compose.yml` 四处 `env_file: ./backend/.env`），以及本机 `uv run` 直起 | 后端运行时密钥与本地覆盖：`TUSHARE_TOKEN`、`INDUSTRY_DATA_SOURCE`、`APP_ENV`/`APP_DEBUG`、生产域名的 `CORS_ORIGINS`、本机直连用的 `DATABASE_URL`/`REDIS_URL`… |
+- `docker compose` 的 `${VAR}` 插值与 `migrate`/`api`/`worker`/`scheduler` 的 `env_file` 均读取根目录 `./.env`；容器内数据库连接（`DATABASE_URL`/`REDIS_URL`/`RABBITMQ_URL`）由 `docker-compose.yml` 的 `environment:` 显式覆盖为容器内网地址，不会与宿主机地址冲突。
+- 本机直接 `uv run` 运行后端脚本/服务时，`backend/app/config.py` 与 `backend/scripts/_common.py` 也会优先读取仓库根目录 `.env`（兼容旧 `backend/.env` 回退）。
 
 ```bash
-# —— 生产（推荐，带占位符与上线清单）——
-cp .env.production.example .env                    # compose 插值
-cp backend/.env.production.example backend/.env    # 后端运行时（填 TUSHARE_TOKEN）
+# —— 生产 ——
+cp .env.production.example .env                    # 填 QSTOCK_DOMAIN / TUSHARE_TOKEN / JWT 密钥等
 
 # —— 本地开发 ——
-cp .env.docker.example .env
-cp backend/.env.example backend/.env
+cp .env.docker.example .env                        # 填 TUSHARE_TOKEN（默认端口 12280）
 ```
 
 > **宿主侧键名 ≠ 容器内键名**（自证时别再搞错，否则会得出假结论）：`AUTH_JWT_PRIVATE_KEY_PEM` → 容器内 `JWT_PRIVATE_KEY_PEM`；`AUTH_COOKIE_SECURE` → `COOKIE_SECURE`；`AUTH_TRUST_FORWARDED_FOR` → `TRUST_FORWARDED_FOR`。
@@ -103,7 +99,7 @@ cp backend/.env.example backend/.env
 
 | 服务 | 端口 | 说明 |
 |------|------|------|
-| gateway | http://localhost（:80） | Traefik 唯一入口，路由到前端/api/auth |
+| gateway | http://localhost:12280（:12280 → 容器 :80） | Traefik 唯一入口，路由到前端/api/auth |
 | api | 容器内 :8000（未绑宿主机） | FastAPI 后端；经网关 `/api` 访问 |
 | postgres | localhost:5433（仅回环） | PostgreSQL（映射到 5433 避免冲突；`127.0.0.1` 绑定，外部不可达） |
 | redis | localhost:6380（仅回环） | Redis 缓存（映射到 6380 避免冲突；`127.0.0.1` 绑定，外部不可达） |

@@ -1,39 +1,35 @@
-"""A股全景读面（`GET /market/panorama`）响应模型。"""
+"""A-share market panorama response schemas."""
 
 from __future__ import annotations
 
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from app.schemas.market import AsOfQuality
+from app.schemas.common import AsOfQualityBase, BoardFlowBase, WindowBase
 
 StructureState = Literal["broad_rally", "structured", "broad_decline", "concentration"]
 StructureTone = Literal["hot", "neutral", "cold", "extreme"]
 
 
-class PanoramaWindowOut(BaseModel):
-    days: int
-    from_: date | None = Field(default=None, alias="from")
-    to: date | None = None
-    samples: int = 0
-
-    model_config = {"populate_by_name": True}
+class PanoramaWindowOut(WindowBase):
+    pass
 
 
-class PanoramaBreadthPointOut(BaseModel):
-    trade_date: date
+class _BreadthCore(BaseModel):
     up_count: int
     down_count: int
     flat_count: int
     limit_up_count: int | None = None
+    amount: float | None = None
+
+
+class PanoramaBreadthPointOut(_BreadthCore):
+    trade_date: date
     limit_down_count: int | None = None
     median_pct: float | None = None
     mean_pct: float | None = None
-    #: 千元（与 daily_quotes.amount 同单位）
-    amount: float | None = None
-    #: up / (up + down + flat)；口径 = 上涨 ≥1%（与涨跌分布卡一致）
     up_ratio: float | None = None
 
 
@@ -48,20 +44,13 @@ class PanoramaBucketOut(BaseModel):
     count: int
 
 
-class PanoramaIndustryOut(BaseModel):
+class PanoramaIndustryOut(_BreadthCore):
     industry_code: str
     industry_name: str
     pct_chg: float | None = None
-    up_count: int
-    down_count: int
-    flat_count: int
-    limit_up_count: int | None = None
-    amount: float | None = None
     breadth: float | None = None
     rank: int
-    #: 正 = 排名上升（昨天第 10、今天第 7 → +3）
     rank_delta: int | None = None
-    #: C 类归属：current_sw_snapshot
     attribution: str = "current_sw_snapshot"
 
 
@@ -81,19 +70,12 @@ class PanoramaStructureOut(BaseModel):
     series: list[PanoramaStructurePointOut] = []
 
 
-class PanoramaFlowItemOut(BaseModel):
-    board_code: str
-    board_name: str | None = None
-    pct_change: float | None = None
-    #: 元
-    main_net_inflow: float | None = None
-    #: main_net_inflow / amount（板块成交额）
+class PanoramaFlowItemOut(BoardFlowBase):
     net_ratio: float | None = None
 
 
 class PanoramaFlowsOut(BaseModel):
     as_of: date
-    #: 最早完整日；None = 还没有任何 eod_full
     available_from: date | None = None
     top_in: list[PanoramaFlowItemOut] = []
     top_out: list[PanoramaFlowItemOut] = []
@@ -106,10 +88,8 @@ class PanoramaFreshnessOut(BaseModel):
     flow_available_from: date | None = None
 
 
-class MarketPanoramaOut(BaseModel):
-    as_of: date | None = None
+class MarketPanoramaOut(AsOfQualityBase):
     expected_as_of: date | None = None
-    as_of_quality: AsOfQuality = "partial"
     stale: bool | None = None
     lag_days: int | None = None
     window: PanoramaWindowOut

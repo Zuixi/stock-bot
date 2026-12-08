@@ -1,17 +1,14 @@
-"""跨页一致性检查（P7）——同一个事实不得有两套数.
-
-两条独立路径对同一天求同一个量：一条读派生表（页面实际展示的），一条从底座重算。
-不一致不自动修复：先让人看见，再决定是哪条路径错了（自动"修"会把错误固化）。
-"""
+"""跨页一致性检查（P7）：派生表 vs 底座重算，只读报告不自动覆写。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.universe_ingest import AnyDict, to_float
 
 
 @dataclass(frozen=True)
@@ -24,88 +21,45 @@ class ConsistencyCheck:
     relative: bool = False
 
 
-CHECKS: tuple[ConsistencyCheck, ...] = (
-    ConsistencyCheck(
-        key="up_count",
-        label="上涨家数（广度表 vs 行情重算）",
-        sql_a="SELECT up_count::numeric FROM market_breadth_daily WHERE trade_date = :day",
-        # 与 `market_panorama_ingest_service._BREADTH_SQL` 同口径：上涨 = 涨幅 ≥ 1%
-        # （0%~1% 计入 flat）。用 `> 0` 会把这 1103 只"微涨"重复计进上涨。
-        sql_b="SELECT count(*)::numeric FROM daily_quotes WHERE trade_date = :day AND pct_chg >= 1",
-    ),
-    ConsistencyCheck(
-        key="down_count",
-        label="下跌家数（广度表 vs 行情重算）",
-        sql_a="SELECT down_count::numeric FROM market_breadth_daily WHERE trade_date = :day",
-        sql_b="SELECT count(*)::numeric FROM daily_quotes WHERE trade_date = :day AND pct_chg < 0",
-    ),
-    ConsistencyCheck(
-        key="flat_count",
-        label="平盘家数（广度表 vs 行情重算）",
-        sql_a="SELECT flat_count::numeric FROM market_breadth_daily WHERE trade_date = :day",
-        sql_b=(
-            "SELECT count(*)::numeric FROM daily_quotes "
-            "WHERE trade_date = :day AND pct_chg >= 0 AND pct_chg < 1"
-        ),
-    ),
-    ConsistencyCheck(
-        key="limit_up_count",
-        label="涨停家数（广度表 vs 限价表重算）",
-        sql_a="SELECT limit_up_count::numeric FROM market_breadth_daily WHERE trade_date = :day",
-        sql_b=(
-            "SELECT count(*)::numeric FROM daily_quotes q "
-            "JOIN stock_price_limits l ON l.trade_date = q.trade_date AND l.stock_id = q.stock_id "
-            "WHERE q.trade_date = :day AND l.up_limit IS NOT NULL "
-            "AND q.close >= l.up_limit - 0.005"
-        ),
-    ),
-    ConsistencyCheck(
-        key="limit_down_count",
-        label="跌停家数（广度表 vs 限价表重算）",
-        sql_a="SELECT limit_down_count::numeric FROM market_breadth_daily WHERE trade_date = :day",
-        sql_b=(
-            "SELECT count(*)::numeric FROM daily_quotes q "
-            "JOIN stock_price_limits l ON l.trade_date = q.trade_date AND l.stock_id = q.stock_id "
-            "WHERE q.trade_date = :day AND l.down_limit IS NOT NULL "
-            "AND q.close <= l.down_limit + 0.005"
-        ),
-    ),
-    ConsistencyCheck(
-        key="total_amount",
-        label="全市场成交额（广度表 vs 行情求和）",
-        sql_a="SELECT amount::numeric FROM market_breadth_daily WHERE trade_date = :day",
-        sql_b="SELECT sum(amount)::numeric FROM daily_quotes WHERE trade_date = :day",
-        tolerance=0.001,
-        relative=True,
-    ),
+_Q = "SELECT count(*)::numeric FROM daily_quotes WHERE trade_date = :day AND "
+_LJ = (
+    "SELECT count(*)::numeric FROM daily_quotes q JOIN stock_price_limits l "
+    "ON l.trade_date = q.trade_date AND l.stock_id = q.stock_id WHERE q.trade_date = :day AND "
+)
+_B = "SELECT {c}::numeric FROM market_breadth_daily WHERE trade_date = :day"
+_P = {
+    "Q": _Q,
+    "L": _LJ,
+    "S": "SELECT sum(amount)::numeric FROM daily_quotes WHERE trade_date = :day",
+}
+# key|label|breadth_col|prefix|where|tol|rel
+_SPEC = (
+    "up_count|上涨家数（广度表 vs 行情重算）|up_count|Q|pct_chg >= 1|0|0",
+    "down_count|下跌家数（广度表 vs 行情重算）|down_count|Q|pct_chg < 0|0|0",
+    "flat_count|平盘家数（广度表 vs 行情重算）|flat_count|Q|pct_chg >= 0 AND pct_chg < 1|0|0",
+    "limit_up_count|涨停家数（广度表 vs 限价表重算）|limit_up_count|L|"
+    "l.up_limit IS NOT NULL AND q.close >= l.up_limit - 0.005|0|0",
+    "limit_down_count|跌停家数（广度表 vs 限价表重算）|limit_down_count|L|"
+    "l.down_limit IS NOT NULL AND q.close <= l.down_limit + 0.005|0|0",
+    "total_amount|全市场成交额（广度表 vs 行情求和）|amount|S||0.001|1",
+)
+CHECKS: tuple[ConsistencyCheck, ...] = tuple(
+    ConsistencyCheck(k, lbl, _B.format(c=c), _P[p] + w, float(tol), rel == "1")
+    for k, lbl, c, p, w, tol, rel in (r.split("|") for r in _SPEC)
 )
 
 
-async def _scalar(db: AsyncSession, sql: str, day: date) -> float | None:
-    value = (await db.execute(text(sql), {"day": day})).scalar_one_or_none()
-    return float(value) if value is not None else None
-
-
-async def check(db: AsyncSession, *, day: date) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for item in CHECKS:
-        a = await _scalar(db, item.sql_a, day)
-        b = await _scalar(db, item.sql_b, day)
+async def check(db: AsyncSession, *, day: date) -> list[AnyDict]:
+    out: list[AnyDict] = []
+    for it in CHECKS:
+        a = to_float((await db.execute(text(it.sql_a), {"day": day})).scalar_one_or_none())
+        b = to_float((await db.execute(text(it.sql_b), {"day": day})).scalar_one_or_none())
         if a is None or b is None:
-            status = "missing"
-            diff = None
+            st, diff = "missing", None
         else:
             diff = abs(a - b)
-            allowed = item.tolerance * max(abs(a), abs(b), 1.0) if item.relative else item.tolerance
-            status = "ok" if diff <= allowed else "mismatch"
-        out.append(
-            {
-                "key": item.key,
-                "label": item.label,
-                "derived": a,
-                "recomputed": b,
-                "diff": diff,
-                "status": status,
-            }
-        )
+            tol = it.tolerance * max(abs(a), abs(b), 1.0) if it.relative else it.tolerance
+            st = "ok" if diff <= tol else "mismatch"
+        row = {"key": it.key, "label": it.label, "derived": a, "recomputed": b, "diff": diff}
+        out.append({**row, "status": st})
     return out

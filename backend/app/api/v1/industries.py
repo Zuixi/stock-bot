@@ -1,142 +1,97 @@
-"""Industry research workbench endpoints.
+"""Industry research workbench endpoints (`/api/v1/industries`)."""
 
-/api/v1/industries
-    GET   /                                已产品化行业列表（含指标覆盖度）
-    GET   /{key}/dashboard                 看板聚合（指标带/速览/趋势/周期/信号/仓位）
-    GET   /{key}/metrics/latest            全部指标最新值（源优先级裁决 + 预警标签）
-    GET   /{key}/metrics/{metric_key}/history
-    GET   /{key}/companies                 成分股对比表（行情/估值 + 公司指标，registry 列）
-    GET   /{key}/securities                行情面标的日线（type=etf|cb，registry 代码清单）
-    GET   /{key}/knowledge                 知识库（机构图谱/权威性原则/思维导图，内容表 seed）
-    POST  /{key}/metrics/batch             人工/CSV 导入通道（幂等 upsert）
-"""
+from __future__ import annotations
 
-from typing import Literal
+from collections.abc import Awaitable
+from typing import Any, Literal, TypeVar
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query
 
+from app.api._routes import bind_get
 from app.api.deps import CacheDep, DbDep, require_permissions
 from app.core.exceptions import not_found_response
-from app.schemas.industry import (
-    DashboardOut,
-    IndustryCompaniesOut,
-    IndustryKnowledgeOut,
-    IndustrySecuritiesOut,
-    IndustrySummaryOut,
-    MetricBatchRequest,
-    MetricBatchResponse,
-    MetricHistoryOut,
-    MetricLatestOut,
-)
-from app.services import industry_knowledge_service as knowledge_service
-from app.services import industry_metric_service as service
-from app.services import securities_service
+from app.schemas import industry as si
+from app.services import industry_knowledge_service as ks
+from app.services import industry_metric_service as svc
+from app.services import securities_service as ss
 
-# 投研读接口需 research:read（docs/decisions/0008）：router 级依赖一处覆盖全部端点，
-# 新增端点自动继承（不会漏挂）；匿名走内层 CurrentUserDep 得 401，已登录但无权限得 403。
-# 写接口的 research:manage 在此之上叠加。
-router = APIRouter(dependencies=[require_permissions("research:read")])
+router, _NS = APIRouter(dependencies=[require_permissions("research:read")]), globals()
+_T = TypeVar("_T")
 
 
-@router.get("", response_model=list[IndustrySummaryOut])
-async def list_industries(db: DbDep) -> list[IndustrySummaryOut]:
-    """List productized industries with metric coverage."""
-    return await service.list_industries(db)
-
-
-@router.get("/{industry_key}/dashboard", response_model=DashboardOut)
-async def get_dashboard(industry_key: str, db: DbDep, cache: CacheDep) -> DashboardOut:
-    """One-shot dashboard aggregate for the workbench."""
+async def _call(coro: Awaitable[_T], industry_key: str, metric_key: str | None = None) -> _T:
     try:
-        return await service.get_dashboard(db, cache, industry_key)
-    except service.UnknownIndustryError as exc:
+        return await coro
+    except svc.UnknownIndustryError as exc:
         raise not_found_response("Industry", industry_key) from exc
+    except svc.UnknownMetricError as exc:
+        raise not_found_response("Metric", metric_key or "") from exc
 
 
-@router.get("/{industry_key}/metrics/latest", response_model=list[MetricLatestOut])
+for _p, _n, _m, _r in (
+    ("/{industry_key}/companies", "get_industry_companies", svc, si.IndustryCompaniesOut),
+    ("/{industry_key}/knowledge", "get_industry_knowledge", ks, si.IndustryKnowledgeOut),
+):
+
+    def _mk(mod: Any = _m, fn: str = _n) -> Any:
+        async def _ep(industry_key: str, db: DbDep) -> Any:
+            return await _call(getattr(mod, fn)(db, industry_key), industry_key)
+
+        return _ep
+
+    bind_get(router, _NS, _p, _n, _mk(), _r)
+
+
+@router.get("", response_model=list[si.IndustrySummaryOut])
+async def list_industries(db: DbDep) -> list[si.IndustrySummaryOut]:
+    return await svc.list_industries(db)
+
+
+@router.get("/{industry_key}/dashboard", response_model=si.DashboardOut)
+async def get_dashboard(industry_key: str, db: DbDep, cache: CacheDep) -> si.DashboardOut:
+    return await _call(svc.get_dashboard(db, cache, industry_key), industry_key)
+
+
+@router.get("/{industry_key}/metrics/latest", response_model=list[si.MetricLatestOut])
 async def get_latest_metrics(
-    industry_key: str,
-    db: DbDep,
-    group: str | None = Query(
-        None, description="Filter by display group (strip/quick/supply/cost)"
-    ),
-) -> list[MetricLatestOut]:
-    try:
-        return await service.get_latest_metrics(db, industry_key, group=group)
-    except service.UnknownIndustryError as exc:
-        raise not_found_response("Industry", industry_key) from exc
+    industry_key: str, db: DbDep, group: str | None = None
+) -> list[si.MetricLatestOut]:
+    return await _call(svc.get_latest_metrics(db, industry_key, group=group), industry_key)
 
 
-@router.get("/{industry_key}/metrics/{metric_key}/history", response_model=MetricHistoryOut)
+@router.get("/{industry_key}/metrics/{metric_key}/history", response_model=si.MetricHistoryOut)
 async def get_metric_history(
     industry_key: str,
     metric_key: str,
     db: DbDep,
-    limit: int = Query(default=500, ge=1, le=5000, description="返回的最大数据点数"),
-    freq: str | None = Query(None, description="Override metric default freq"),
-    source: str | None = Query(None, description="Filter by data source"),
-) -> MetricHistoryOut:
-    try:
-        return await service.get_metric_history(
-            db, industry_key, metric_key, limit=limit, freq=freq, source=source
-        )
-    except service.UnknownIndustryError as exc:
-        raise not_found_response("Industry", industry_key) from exc
-    except service.UnknownMetricError as exc:
-        raise not_found_response("Metric", metric_key) from exc
+    limit: int = Query(default=500, ge=1, le=5000),
+    freq: str | None = None,
+    source: str | None = None,
+) -> si.MetricHistoryOut:
+    c = svc.get_metric_history(db, industry_key, metric_key, limit=limit, freq=freq, source=source)
+    return await _call(c, industry_key, metric_key)
 
 
-@router.get("/{industry_key}/companies", response_model=IndustryCompaniesOut)
-async def get_industry_companies(industry_key: str, db: DbDep) -> IndustryCompaniesOut:
-    """Member-stock comparison table: quotes/valuation + latest company metrics."""
-    try:
-        return await service.get_industry_companies(db, industry_key)
-    except service.UnknownIndustryError as exc:
-        raise not_found_response("Industry", industry_key) from exc
-
-
-@router.get("/{industry_key}/securities", response_model=IndustrySecuritiesOut)
+@router.get("/{industry_key}/securities", response_model=si.IndustrySecuritiesOut)
 async def get_industry_securities(
     industry_key: str,
     db: DbDep,
-    type: Literal["etf", "cb"] = Query(description="行情面标的类型"),
-    limit: int = Query(default=90, ge=1, le=1000, description="每代码返回的最近 N 个交易日"),
-) -> IndustrySecuritiesOut:
-    """Securities daily series (ETF via fund_daily / CB via cb_daily), registry-driven."""
-    try:
-        return await securities_service.get_industry_securities(
-            db, industry_key, sec_type=type, limit=limit
-        )
-    except service.UnknownIndustryError as exc:
-        raise not_found_response("Industry", industry_key) from exc
-
-
-@router.get("/{industry_key}/knowledge", response_model=IndustryKnowledgeOut)
-async def get_industry_knowledge(industry_key: str, db: DbDep) -> IndustryKnowledgeOut:
-    """Knowledge base: org map / authority principles / mindmap tree (content rows)."""
-    try:
-        return await knowledge_service.get_industry_knowledge(db, industry_key)
-    except service.UnknownIndustryError as exc:
-        raise not_found_response("Industry", industry_key) from exc
+    type: Literal["etf", "cb"] = Query(...),
+    limit: int = Query(default=90, ge=1, le=1000),
+) -> si.IndustrySecuritiesOut:
+    c = ss.get_industry_securities(db, industry_key, sec_type=type, limit=limit)
+    return await _call(c, industry_key)
 
 
 @router.post(
     "/{industry_key}/metrics/batch",
-    response_model=MetricBatchResponse,
-    status_code=status.HTTP_200_OK,
+    response_model=si.MetricBatchResponse,
+    status_code=200,
     dependencies=[require_permissions("research:manage")],
 )
 async def batch_upsert_metrics(
-    industry_key: str, req: MetricBatchRequest, db: DbDep
-) -> MetricBatchResponse:
-    """Manual/CSV import channel (idempotent)."""
-    try:
-        result = await service.batch_upsert_metrics(
-            db,
-            industry_key,
-            [item.model_dump() for item in req.items],
-            recompute_derived=req.recompute_derived,
-        )
-    except service.UnknownIndustryError as exc:
-        raise not_found_response("Industry", industry_key) from exc
-    return MetricBatchResponse(**result)
+    industry_key: str, req: si.MetricBatchRequest, db: DbDep
+) -> si.MetricBatchResponse:
+    items = [it.model_dump() for it in req.items]
+    c = svc.batch_upsert_metrics(db, industry_key, items, recompute_derived=req.recompute_derived)
+    return si.MetricBatchResponse(**await _call(c, industry_key))

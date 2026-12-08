@@ -20,12 +20,11 @@ logger = logging.getLogger(__name__)
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Stock Bot API",
-        description="A-share stock universe, quotes, features, and clustering.",
         version="0.1.0",
         docs_url="/docs",
         redoc_url="/redoc",
+        description="A-share stock universe, quotes, features, and clustering.",
     )
-
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -33,27 +32,22 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-
     app.include_router(api_v1_router)
 
     @app.on_event("startup")
     async def startup() -> None:
-        try:
-            await get_redis_pool()
-            logger.info("Redis connected")
-        except Exception as e:
-            logger.warning("Redis unavailable — caching disabled: %s", e)
-
-        try:
-            await get_mq_channel()
-            logger.info("RabbitMQ connected")
-        except Exception as e:
-            logger.warning("RabbitMQ unavailable — async tasks will queue locally: %s", e)
-
+        for name, fn, msg in (
+            ("Redis", get_redis_pool, "caching disabled"),
+            ("RabbitMQ", get_mq_channel, "async tasks will queue locally"),
+        ):
+            try:
+                await fn()
+                logger.info("%s connected", name)
+            except Exception as e:
+                logger.warning("%s unavailable — %s: %s", name, msg, e)
         from app.services.data_init import maybe_seed_on_startup  # noqa: PLC0415
 
         await maybe_seed_on_startup()
-
         logger.info("Stock Bot API started (env=%s)", settings.app_env)
 
     @app.on_event("shutdown")

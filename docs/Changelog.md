@@ -1,3 +1,15 @@
+## 2026-12-08 - feat(deploy): 统一根目录 `.env`、对外端口改为 `12280` 并优化 Docker Compose 性能
+
+- 环境变量收敛为仓库根目录单个 `.env`：[`docker-compose.yml`](../docker-compose.yml) 的 `env_file` 与 `${VAR}` 插值、[`backend/app/config.py`](../backend/app/config.py) 与 [`backend/scripts/_common.py`](../backend/scripts/_common.py) 均优先读取根 `.env`，不再要求单独配置 `backend/.env`；同步更新 `.env.docker.example`、`.github/workflows/ci.yml`、`AGENTS.md` 与部署文档。
+- 网关对外端口改为 `12280`（`http://localhost:12280`，生产覆盖 `docker-compose.prod.yml` 仍清空网关端口交由 Caddy 80/443）；同步更新 `CORS_ORIGINS` 默认值与端口权威表。
+- Compose 与镜像优化：`api`/`auth-service`/`forward-auth` 启用 `uvloop` + `httptools` + `--proxy-headers` + `--no-access-log` 与多进程 worker（`UVICORN_WORKERS=2`/`AUTH_WORKERS=2`，并给 `data_init.maybe_seed_on_startup` 增加 Redis 分布式锁防重复初始化）；Traefik API 路由挂载 `compress-middleware@file`（Gzip/Brotli）；PostgreSQL 配置 `shm_size=256m`、`shared_buffers=256MB`、`effective_cache_size=768MB`、`max_connections=200`；`frontend/Dockerfile` 拆出 `runtime`（2s 直打包本地 `dist/`）与 `full`（CI/CD `node:22-alpine` 多阶段构建）双目标；Python Dockerfile 启用 `--frozen`、`--compile-bytecode`、`COPY --chown` 单层拷贝与 `.dockerignore`；Compose 引入 YAML 锚点、日志轮转（10m×3）、`init: true`、`no-new-privileges` 与全链路 `service_healthy` 依赖。
+
+## 2026-12-08 - refactor: 全仓结构精简重构（非测试源码 130,936 → 59,939 行，-54.2%，零功能回归）
+
+- 删除无引用遗留 CLI 原型（`src/` + `tests/` + 根 `pyproject.toml`）与 9 个一次性 `spike_*/test_*.py` 探索脚本，抽离 `backend/scripts/_common.py` 合并脚本重复逻辑，并将 `doc_gate.sh` #7 范围对齐 `docs/index.md`（排除历史/参考层）、`self_review.sh` 过滤已删 `.py` 防 ruff E902。
+- 前端统一 `camelizeKeys` 消除 24 个 API 文件的双套 snake/camel 类型与手写 mapper，合并重复 CSS、精简页面/组件及脚本工具（`frontend/src` 43,935 → 18,117 行，-58.8%；`frontend/scripts` 2,991 → 1,413 行，-52.8%）。
+- 后端抽离 `services/_market_common.py`、`repositories/_pg.py`、`models/_types.py`、`api/_routes.py`、`core/providers/_http.py`、表驱动 `industry_registry` / `scheduler` / `workers`，并精简 `auth-service` 与 `forward-auth`（`backend/app` 66,358 → 35,124 行，ORM 61 表 / Schema 235 模型 / 路由 137 条 100% 等价；`auth-service` + `forward-auth` 4,120 → 2,090 行；Tier 1 性能门禁全绿且两项热点提速 27.5% / 64.8%）。
+
 ## 2026-12-03 - test(reconcile): batch 域 DB-行权威的验收测试
 
 - 新增 `backend/tests/test_reconciliation_presence.py`：8 个 batch 域的语句映射（独立字面量

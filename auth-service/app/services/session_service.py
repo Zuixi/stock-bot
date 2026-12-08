@@ -12,21 +12,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.crypto import generate_csrf_token, generate_session_id, hash_token, verify_csrf_token
-from app.models.session import AuthSession
+from app.models import AuthSession
+from app.schemas import SessionOut
 
 
 class SessionService:
-    """Manages session creation, lookup, extension, and revocation."""
+    """Manages session creation, lookup, sliding/absolute TTL, and revocation."""
 
     def __init__(self, redis: Redis) -> None:
-        self.redis = redis
-        self.session_ttl = settings.session_ttl
-
-    def _session_key(self, session_id: str) -> str:
-        return f"session:{session_id}"
-
-    def _user_sessions_key(self, user_id: str | uuid.UUID) -> str:
-        return f"user_sessions:{user_id}"
+        self.redis, self.session_ttl = redis, settings.session_ttl
 
     async def create_session(
         self,
@@ -40,230 +34,131 @@ class SessionService:
         device_fingerprint: str | None = None,
         must_change_password: bool = False,
     ) -> tuple[str, str, int]:
-        """Create a new session in Redis and snapshot it into DB.
-
-        Returns (session_id, csrf_token, expires_in).
-        """
-        session_id = generate_session_id()
-        csrf_token = generate_csrf_token()
-        now = int(time.time())
-        expires_at_dt = datetime.now(UTC) + timedelta(seconds=self.session_ttl)
-
-        session_data: dict[str | bytes, bytes | float | int | str] = {
+        sid, csrf = generate_session_id(), generate_csrf_token()
+        now, now_dt = int(time.time()), datetime.now(UTC)
+        data: dict[str | bytes, bytes | float | int | str] = {
             "user_id": str(user_id),
             "username": username,
             "roles": json.dumps(roles),
             "permissions": json.dumps(permissions),
-            "csrf_token": csrf_token,
+            "csrf_token": csrf,
             "ip_address": ip_address or "",
             "user_agent": user_agent or "",
             "created_at": str(now),
             "last_seen_at": str(now),
             "must_change_password": str(bool(must_change_password)),
         }
+        skey, ukey = f"session:{sid}", f"user_sessions:{user_id}"
+        pipe = self.redis.pipeline()
+        pipe.hset(skey, mapping=data).expire(skey, self.session_ttl)
+        pipe.sadd(ukey, sid).expire(ukey, self.session_ttl * 7)
+        await pipe.execute()
 
-        session_key = self._session_key(session_id)
-        user_sessions_key = self._user_sessions_key(user_id)
-
-        # 1. Write to Redis
-        pipeline = self.redis.pipeline()
-        pipeline.hset(session_key, mapping=session_data)
-        pipeline.expire(session_key, self.session_ttl)
-        pipeline.sadd(user_sessions_key, session_id)
-        pipeline.expire(user_sessions_key, self.session_ttl * 7)  # keep index longer
-        await pipeline.execute()
-
-        # 2. Persist snapshot to DB
-        db_session = AuthSession(
-            id=session_id,
-            user_id=user_id,
-            ip_address=ip_address,
-            user_agent=user_agent,
-            device_fingerprint=device_fingerprint,
-            csrf_token_hash=hash_token(csrf_token),
-            is_revoked=False,
-            expires_at=expires_at_dt,
-            last_active_at=datetime.now(UTC),
+        db.add(
+            AuthSession(
+                id=sid,
+                user_id=user_id,
+                ip_address=ip_address,
+                user_agent=user_agent,
+                device_fingerprint=device_fingerprint,
+                csrf_token_hash=hash_token(csrf),
+                expires_at=now_dt + timedelta(seconds=self.session_ttl),
+                last_active_at=now_dt,
+            )
         )
-        db.add(db_session)
         await db.commit()
+        return sid, csrf, self.session_ttl
 
-        return session_id, csrf_token, self.session_ttl
-
-    async def get_session(
-        self,
-        session_id: str,
-        extend_ttl: bool = True,
-    ) -> dict[str, Any] | None:
-        """Fetch session data from Redis and optionally extend TTL (sliding expiration)."""
-        session_key = self._session_key(session_id)
-        raw_data = await self.redis.hgetall(session_key)
-        if not raw_data:
+    async def get_session(self, session_id: str, extend_ttl: bool = True) -> dict[str, Any] | None:
+        skey = f"session:{session_id}"
+        raw = await self.redis.hgetall(skey)
+        if not raw:
             return None
 
-        # Parse JSON fields
-        roles = json.loads(raw_data.get("roles", "[]"))
-        permissions = json.loads(raw_data.get("permissions", "[]"))
-
-        session_info: dict[str, Any] = {
-            "session_id": session_id,
-            "user_id": raw_data.get("user_id"),
-            "username": raw_data.get("username"),
-            "roles": roles,
-            "permissions": permissions,
-            "csrf_token": raw_data.get("csrf_token"),
-            "ip_address": raw_data.get("ip_address"),
-            "user_agent": raw_data.get("user_agent"),
-            "created_at": int(raw_data.get("created_at", 0)),
-            "last_seen_at": int(raw_data.get("last_seen_at", 0)),
-            # ADR 0010 gate: must survive the rebuild for /internal/principal/assertion
-            "must_change_password": raw_data.get("must_change_password", "False"),
-        }
-
+        created_at = int(raw.get("created_at", 0))
         if extend_ttl:
-            now = int(time.time())
-            created_at = int(raw_data.get("created_at", 0))
-            # Absolute lifetime cap: sliding TTL must not extend a session forever.
-            # Past the cap we enforce logout semantics (delete Redis keys); the DB
-            # snapshot is reconciled by the revoke flow / natural expiry.
+            now, pipe = int(time.time()), self.redis.pipeline()
             if created_at and now - created_at >= settings.absolute_session_ttl:
-                user_id_raw = raw_data.get("user_id")
-                pipeline = self.redis.pipeline()
-                pipeline.delete(session_key)
-                if user_id_raw:
-                    pipeline.srem(self._user_sessions_key(user_id_raw), session_id)
-                await pipeline.execute()
+                pipe.delete(skey)
+                if uid := raw.get("user_id"):
+                    pipe.srem(f"user_sessions:{uid}", session_id)
+                await pipe.execute()
                 return None
-
-            pipeline = self.redis.pipeline()
-            pipeline.hset(session_key, "last_seen_at", str(now))
-            pipeline.expire(session_key, self.session_ttl)
-            await pipeline.execute()
-
-        return session_info
-
-    async def introspect_session(
-        self,
-        session_id: str,
-        csrf_token: str | None = None,
-    ) -> dict[str, Any]:
-        """Fast session introspection for Gateway."""
-        session_data = await self.get_session(session_id, extend_ttl=True)
-        if not session_data:
-            return {"active": False}
-
-        csrf_valid: bool | None = None
-        if csrf_token is not None:
-            stored_csrf = session_data.get("csrf_token", "")
-            csrf_valid = verify_csrf_token(stored_csrf, csrf_token)
-
-        ttl = await self.redis.ttl(self._session_key(session_id))
-        if ttl < 0:
-            ttl = self.session_ttl
+            await pipe.hset(skey, "last_seen_at", str(now)).expire(skey, self.session_ttl).execute()
 
         return {
-            "active": True,
-            "user_id": session_data["user_id"],
-            "username": session_data["username"],
-            "roles": session_data["roles"],
-            "permissions": session_data["permissions"],
-            "csrf_valid": csrf_valid,
-            "expires_in": ttl,
+            **{
+                k: raw.get(k)
+                for k in ("user_id", "username", "csrf_token", "ip_address", "user_agent")
+            },
+            "session_id": session_id,
+            "roles": json.loads(raw.get("roles", "[]")),
+            "permissions": json.loads(raw.get("permissions", "[]")),
+            "created_at": created_at,
+            "last_seen_at": int(raw.get("last_seen_at", 0)),
+            "must_change_password": raw.get("must_change_password", "False"),
         }
 
-    async def revoke_session(
-        self,
-        db: AsyncSession,
-        session_id: str,
-    ) -> bool:
-        """Revoke a single session in Redis and DB."""
-        session_key = self._session_key(session_id)
-        user_id_raw = await self.redis.hget(session_key, "user_id")
-
-        pipeline = self.redis.pipeline()
-        pipeline.delete(session_key)
-        if user_id_raw:
-            user_sessions_key = self._user_sessions_key(user_id_raw)
-            pipeline.srem(user_sessions_key, session_id)
-        await pipeline.execute()
-
-        # Update DB snapshot
-        stmt = (
-            update(AuthSession)
-            .where(AuthSession.id == session_id)
-            .values(is_revoked=True, last_active_at=datetime.now(UTC))
+    async def introspect_session(
+        self, session_id: str, csrf_token: str | None = None
+    ) -> dict[str, Any]:
+        data = await self.get_session(session_id, extend_ttl=True)
+        if not data:
+            return {"active": False}
+        ttl = await self.redis.ttl(f"session:{session_id}")
+        csrf_valid = (
+            verify_csrf_token(data.get("csrf_token", ""), csrf_token)
+            if csrf_token is not None
+            else None
         )
-        await db.execute(stmt)
-        await db.commit()
-        return True
+        return {
+            "active": True,
+            **{k: data[k] for k in ("user_id", "username", "roles", "permissions")},
+            "csrf_valid": csrf_valid,
+            "expires_in": self.session_ttl if ttl < 0 else ttl,
+        }
 
-    async def revoke_all_user_sessions(
-        self,
-        db: AsyncSession,
-        user_id: uuid.UUID,
-        keep_session_id: str | None = None,
-    ) -> int:
-        """Revoke all sessions for a user across all devices.
-
-        ``keep_session_id`` keeps the caller's own session alive (used by
-        change-password: the user stays logged in where they just proved
-        who they are, every other device is kicked).
-        """
-        user_sessions_key = self._user_sessions_key(user_id)
-        session_ids = await self.redis.smembers(user_sessions_key)
-        if keep_session_id:
-            targets = [s for s in session_ids if s != keep_session_id]
-        else:
-            targets = list(session_ids)
-        if not targets:
-            return 0
-
-        pipeline = self.redis.pipeline()
-        for s_id in targets:
-            pipeline.delete(self._session_key(s_id))
-            pipeline.srem(user_sessions_key, s_id)
-        await pipeline.execute()
-
-        # Update DB (mirror the Redis set: everything but the kept session)
-        conds = [AuthSession.user_id == user_id, AuthSession.is_revoked.is_(False)]
-        if keep_session_id:
-            conds.append(AuthSession.id != keep_session_id)
-        stmt = (
+    async def _mark_revoked(self, db: AsyncSession, *conds: Any) -> None:
+        await db.execute(
             update(AuthSession)
             .where(*conds)
             .values(is_revoked=True, last_active_at=datetime.now(UTC))
         )
-        await db.execute(stmt)
         await db.commit()
+
+    async def revoke_session(self, db: AsyncSession, session_id: str) -> bool:
+        skey = f"session:{session_id}"
+        uid = await self.redis.hget(skey, "user_id")
+        pipe = self.redis.pipeline().delete(skey)
+        if uid:
+            pipe.srem(f"user_sessions:{uid}", session_id)
+        await pipe.execute()
+        await self._mark_revoked(db, AuthSession.id == session_id)
+        return True
+
+    async def revoke_all_user_sessions(
+        self, db: AsyncSession, user_id: uuid.UUID, keep_session_id: str | None = None
+    ) -> int:
+        ukey = f"user_sessions:{user_id}"
+        targets = [s for s in await self.redis.smembers(ukey) if s != keep_session_id]
+        if not targets:
+            return 0
+        pipe = self.redis.pipeline()
+        for sid in targets:
+            pipe.delete(f"session:{sid}").srem(ukey, sid)
+        await pipe.execute()
+        conds = [AuthSession.user_id == user_id, AuthSession.is_revoked.is_(False)]
+        if keep_session_id:
+            conds.append(AuthSession.id != keep_session_id)
+        await self._mark_revoked(db, *conds)
         return len(targets)
 
-    async def flag_session_must_change_password(self, session_id: str, value: bool) -> None:
-        """Flip the must_change_password flag inside a live session hash.
-
-        Called after a successful self-service password change so the gate
-        lifts for the caller's own session immediately (no re-login needed).
-        """
-        await self.redis.hset(
-            self._session_key(session_id),
-            "must_change_password",
-            str(bool(value)),
-        )
-
-    async def update_session_username(self, session_id: str, username: str) -> None:
-        """Keep the session snapshot's username in step after a profile edit.
-
-        The assertion claims carry ``username``; leaving it stale would show the
-        old name downstream until the session expires.
-        """
-        await self.redis.hset(self._session_key(session_id), "username", username)
+    async def set_field(self, session_id: str, field: str, value: str) -> None:
+        await self.redis.hset(f"session:{session_id}", field, value)
 
     async def list_user_sessions(
-        self,
-        db: AsyncSession,
-        user_id: uuid.UUID,
-        current_session_id: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """List active sessions for a user."""
+        self, db: AsyncSession, user_id: uuid.UUID, current_session_id: str | None = None
+    ) -> list[SessionOut]:
         stmt = (
             select(AuthSession)
             .where(
@@ -273,19 +168,10 @@ class SessionService:
             )
             .order_by(AuthSession.last_active_at.desc())
         )
-        result = await db.execute(stmt)
-        sessions = result.scalars().all()
-
+        rows = (await db.execute(stmt)).scalars().all()
         return [
-            {
-                "id": s.id,
-                "user_id": s.user_id,
-                "ip_address": s.ip_address,
-                "user_agent": s.user_agent,
-                "is_current": s.id == current_session_id,
-                "expires_at": s.expires_at,
-                "last_active_at": s.last_active_at,
-                "created_at": s.created_at,
-            }
-            for s in sessions
+            SessionOut.model_validate(s).model_copy(
+                update={"is_current": s.id == current_session_id}
+            )
+            for s in rows
         ]

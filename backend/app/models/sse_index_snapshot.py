@@ -1,32 +1,31 @@
-"""SseIndexSnapshot ORM model — stores intraday SSE index snapshots scraped every 10 min."""
+"""SseIndexSnapshot ORM model."""
 
-from datetime import date, datetime
+from __future__ import annotations
 
-from sqlalchemy import DateTime, Index, Numeric, String, UniqueConstraint, func
+from datetime import date
+
+from sqlalchemy import String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.models import _types as t
 
 
 class SseIndexSnapshot(Base):
-    """Intraday snapshot for SSE indices, keyed by (code, collect_time)."""
-
     __tablename__ = "sse_index_snapshots"
-    __table_args__ = (
-        UniqueConstraint("code", "collect_time", name="uq_sse_snapshots_code_time"),
-        Index("idx_sse_snapshots_code_date", "code", "trade_date"),
-        Index("idx_sse_snapshots_date", "trade_date"),
+    __table_args__ = t.tbl(
+        "u:uq_sse_snapshots_code_time:code,collect_time "
+        "i:idx_sse_snapshots_code_date:code,trade_date i:idx_sse_snapshots_date:trade_date"
     )
-
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    id: Mapped[t.IntPK]
     code: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
-    name: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[t.Str32]
     trade_date: Mapped[date] = mapped_column(nullable=False)
-    collect_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    prev_close: Mapped[float | None] = mapped_column(Numeric(12, 4))
-    open: Mapped[float | None] = mapped_column(Numeric(12, 4))
-    high: Mapped[float | None] = mapped_column(Numeric(12, 4))
-    low: Mapped[float | None] = mapped_column(Numeric(12, 4))
-    last: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False)
-    chg_rate: Mapped[float | None] = mapped_column(Numeric(8, 4))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    collect_time: Mapped[t.DtTZ]
+    prev_close: Mapped[t.Num12_4]
+    open: Mapped[t.Num12_4]
+    high: Mapped[t.Num12_4]
+    low: Mapped[t.Num12_4]
+    last: Mapped[t.ReqNum12_4]
+    chg_rate: Mapped[t.Num8_4]
+    created_at: Mapped[t.CreatedAt]

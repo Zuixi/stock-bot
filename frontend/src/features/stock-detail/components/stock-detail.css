@@ -1,0 +1,55 @@
+/* ── QuoteBar & RangeRibbon ── */
+.quote-bar { display: flex; flex-direction: column; gap: 2px; user-select: none; }
+.quote-bar__identity { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 24px; }
+.quote-bar__name { font-size: 20px; font-weight: 600; line-height: 24px; color: var(--text-primary); }
+.quote-bar__symbol { font-size: 12px; line-height: 16px; color: var(--text-secondary); user-select: text; }
+.quote-bar__tag { font-size: 11px; line-height: 16px; margin-inline-end: 0; }
+.quote-bar__actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.quote-bar__price { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.quote-bar__last { font-size: 28px; font-weight: 700; line-height: 28px; }
+
+.quote-bar__metrics { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px 8px; }
+@media (max-width: 1199px) { .quote-bar__metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 479px) { .quote-bar__metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.quote-bar__metric { display: flex; align-items: baseline; gap: 4px; min-width: 0; font-size: 13px; line-height: 18px; white-space: nowrap; }
+.quote-bar__metric-label { font-size: 12px; color: var(--text-secondary); }
+.quote-bar__metric-value { font-size: 13px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; }
+
+.quote-bar__strip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; line-height: 18px; color: var(--text-secondary); }
+.quote-bar__strip-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.quote-bar__strip-value { font-size: 12px; color: var(--text-primary); }
+.quote-bar__strip-value--empty { color: var(--text-secondary); }
+.quote-bar__strip-tail { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.quote-bar__asof { font-size: 11px; line-height: 16px; color: var(--text-secondary); white-space: nowrap; }
+.quote-bar__retry { padding: 0; border: 0; background: none; font-size: 12px; line-height: 16px; color: var(--down); cursor: pointer; }
+
+.range-ribbon { position: relative; flex: 0 0 auto; width: 120px; height: 8px; }
+@media (max-width: 767px) { .range-ribbon { display: none; } }
+.range-ribbon__track { position: absolute; top: 3px; left: 0; right: 0; height: 1px; background: var(--border); }
+.range-ribbon__tick { position: absolute; top: 3px; width: 1px; height: 2px; background: var(--border); }
+.range-ribbon__cursor { position: absolute; top: 0; width: 3px; height: 8px; background: var(--accent); }
+
+/* ── JournalEntryAction ── */
+.journal-entry-action__link { display: inline-flex; align-items: center; height: 24px; font-size: 13px; line-height: 24px; color: var(--accent); white-space: nowrap; }
+
+/* ── StockTagRow ── */
+.stock-tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 22px; }
+.stock-tag-row .ant-tag { margin-inline-end: 0; }
+.stock-tag-row__label { font-size: 12px; line-height: 16px; color: var(--text-secondary); white-space: nowrap; }
+.stock-tag-row__group { display: contents; }
+
+/* ── CharacterFacts ── */
+.character-facts { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.character-facts__chips { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.character-facts__chip { display: inline-flex; align-items: baseline; gap: 4px; font-size: 12px; line-height: 18px; white-space: nowrap; cursor: help; }
+.character-facts__label { color: var(--text-secondary); }
+.character-facts__value { color: var(--text-primary); font-weight: 600; }
+.character-facts__reading { margin: 0; font-size: 12px; line-height: 18px; color: var(--text-secondary); }
+.character-facts__asof { font-size: 11px; color: var(--text-secondary); white-space: nowrap; }
+
+/* ── CompanyProfile ── */
+.company-profile { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.company-profile__row { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.company-profile__label { font-size: 12px; line-height: 18px; color: var(--text-secondary); white-space: nowrap; }
+.company-profile__value { margin: 0; font-size: 13px; line-height: 18px; color: var(--text-primary); overflow-wrap: anywhere; }

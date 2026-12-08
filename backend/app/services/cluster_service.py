@@ -1,6 +1,7 @@
 """Cluster service: runs, distribution, members, explanations."""
 
-import logging
+from __future__ import annotations
+
 import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,70 +17,54 @@ from app.schemas.cluster import (
 )
 from app.schemas.common import PageParams
 
-logger = logging.getLogger(__name__)
-
 
 async def list_runs(
     db: AsyncSession, cache: CacheClient, limit: int = 20
 ) -> list[ClusteringRunOut]:
-    cached = await cache.get(f"cluster:runs:{limit}")
-    if cached:
+    ck = f"cluster:runs:{limit}"
+    if cached := await cache.get(ck):
         return [ClusteringRunOut(**r) for r in cached]
-
-    runs = await cluster_repo.list_runs(db, limit)
-    result = [ClusteringRunOut.model_validate(r) for r in runs]
-    await cache.set(f"cluster:runs:{limit}", [r.model_dump(mode="json") for r in result], ttl=1800)
-    return result
+    res = [ClusteringRunOut.model_validate(r) for r in await cluster_repo.list_runs(db, limit)]
+    await cache.set(ck, [r.model_dump(mode="json") for r in res], ttl=1800)
+    return res
 
 
 async def get_run(
     db: AsyncSession, cache: CacheClient, run_id: uuid.UUID
 ) -> ClusteringRunOut | None:
-    cache_key = f"cluster:run:{run_id}"
-    cached = await cache.get(cache_key)
-    if cached:
+    ck = f"cluster:run:{run_id}"
+    if cached := await cache.get(ck):
         return ClusteringRunOut(**cached)
-
-    run = await cluster_repo.get_run(db, run_id)
-    if run is None:
+    if (run := await cluster_repo.get_run(db, run_id)) is None:
         return None
     out = ClusteringRunOut.model_validate(run)
-    await cache.set(cache_key, out.model_dump(mode="json"), ttl=3600)
+    await cache.set(ck, out.model_dump(mode="json"), ttl=3600)
     return out
 
 
 async def get_distribution(
     db: AsyncSession, cache: CacheClient, run_id: uuid.UUID
 ) -> ClusterDistributionOut | None:
-    run = await cluster_repo.get_run(db, run_id)
-    if run is None:
+    if await cluster_repo.get_run(db, run_id) is None:
         return None
-
-    cache_key = f"cluster:dist:{run_id}"
-    cached = await cache.get(cache_key)
-    if cached:
+    ck = f"cluster:dist:{run_id}"
+    if cached := await cache.get(ck):
         return ClusterDistributionOut(**cached)
-
     rows = await cluster_repo.get_cluster_distribution(db, run_id)
-    total = sum(count for _, count in rows)
+    total = sum(cnt for _, cnt in rows)
     dist = [
         ClusterDistributionItem(
-            cluster_label=label,
-            count=count,
-            percentage=round(count / total * 100, 2) if total else 0.0,
+            cluster_label=lb, count=cnt, percentage=round(cnt / total * 100, 2) if total else 0.0
         )
-        for label, count in rows
+        for lb, cnt in rows
     ]
     out = ClusterDistributionOut(run_id=run_id, total=total, distribution=dist)
-    await cache.set(cache_key, out.model_dump(mode="json"), ttl=1800)
+    await cache.set(ck, out.model_dump(mode="json"), ttl=1800)
     return out
 
 
 async def get_members(
-    db: AsyncSession,
-    run_id: uuid.UUID,
-    cluster_label: int,
-    page_params: PageParams,
+    db: AsyncSession, run_id: uuid.UUID, cluster_label: int, page_params: PageParams
 ) -> tuple[list[ClusterMemberOut], int]:
     rows, total = await cluster_repo.get_cluster_members(
         db, run_id, cluster_label, page_params.offset, page_params.page_size
@@ -90,12 +75,12 @@ async def get_members(
 async def list_explanations(
     db: AsyncSession, cache: CacheClient, run_id: uuid.UUID
 ) -> list[ClusterExplanationOut]:
-    cache_key = f"cluster:explanations:{run_id}"
-    cached = await cache.get(cache_key)
-    if cached:
+    ck = f"cluster:explanations:{run_id}"
+    if cached := await cache.get(ck):
         return [ClusterExplanationOut(**e) for e in cached]
-
-    explanations = await cluster_repo.list_explanations(db, run_id)
-    result = [ClusterExplanationOut.model_validate(e) for e in explanations]
-    await cache.set(cache_key, [e.model_dump(mode="json") for e in result], ttl=1800)
-    return result
+    res = [
+        ClusterExplanationOut.model_validate(e)
+        for e in await cluster_repo.list_explanations(db, run_id)
+    ]
+    await cache.set(ck, [e.model_dump(mode="json") for e in res], ttl=1800)
+    return res

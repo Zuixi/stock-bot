@@ -1,6 +1,7 @@
 """Feature service: radar chart and feature history."""
 
-import logging
+from __future__ import annotations
+
 from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,8 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.redis import CacheClient
 from app.repositories import feature_repo, stock_repo
 from app.schemas.feature import RadarAxis, RadarChartData, StockFeatureOut
-
-logger = logging.getLogger(__name__)
 
 _RADAR_AXES = [
     ("total_return", "累计收益"),
@@ -21,35 +20,24 @@ _RADAR_AXES = [
 
 
 async def get_radar_data(
-    db: AsyncSession,
-    cache: CacheClient,
-    exchange: str,
-    symbol: str,
-    window_days: int = 60,
+    db: AsyncSession, cache: CacheClient, exchange: str, symbol: str, window_days: int = 60
 ) -> RadarChartData | None:
-    stock = await stock_repo.get_stock_by_symbol(db, exchange, symbol)
-    if stock is None:
+    if (stock := await stock_repo.get_stock_by_symbol(db, exchange, symbol)) is None:
         return None
-
-    cache_key = f"feature:radar:{exchange}:{symbol}:{window_days}"
-    cached = await cache.get(cache_key)
-    if cached:
+    ck = f"feature:radar:{exchange}:{symbol}:{window_days}"
+    if cached := await cache.get(ck):
         return RadarChartData(**cached)
-
-    feature = await feature_repo.get_latest_features(db, stock.id, window_days)
-    if feature is None:
+    if (feat := await feature_repo.get_latest_features(db, stock.id, window_days)) is None:
         return None
-
-    axes = [RadarAxis(name=label, value=getattr(feature, field)) for field, label in _RADAR_AXES]
     out = RadarChartData(
         symbol=symbol,
         name=stock.name,
         exchange=exchange,
-        asof_date=feature.asof_date,
+        asof_date=feat.asof_date,
         window_days=window_days,
-        axes=axes,
+        axes=[RadarAxis(name=lb, value=getattr(feat, f)) for f, lb in _RADAR_AXES],
     )
-    await cache.set(cache_key, out.model_dump(mode="json"), ttl=600)
+    await cache.set(ck, out.model_dump(mode="json"), ttl=600)
     return out
 
 
@@ -62,11 +50,7 @@ async def get_feature_history(
     start_date: date | None = None,
     end_date: date | None = None,
 ) -> list[StockFeatureOut] | None:
-    stock = await stock_repo.get_stock_by_symbol(db, exchange, symbol)
-    if stock is None:
+    if (stock := await stock_repo.get_stock_by_symbol(db, exchange, symbol)) is None:
         return None
-
-    features = await feature_repo.get_feature_history(
-        db, stock.id, window_days, start_date, end_date
-    )
-    return [StockFeatureOut.model_validate(f) for f in features]
+    rows = await feature_repo.get_feature_history(db, stock.id, window_days, start_date, end_date)
+    return [StockFeatureOut.model_validate(f) for f in rows]

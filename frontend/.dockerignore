@@ -1,8 +1,7 @@
 node_modules
 .git
 *.md
-# 本地产物（builder 内重新生成，无需进构建上下文）
-dist/
+# dist/ 供 target: runtime 预构建模式直接打包（CI 的 target: full 在 builder 阶段重新生成）
 coverage/
 test-results/
 playwright-report/

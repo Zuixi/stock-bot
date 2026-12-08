@@ -19,6 +19,7 @@ docs/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+.uv-cache/
 .benchmarks/
 # 构建/部署元文件与本地产物
 Dockerfile

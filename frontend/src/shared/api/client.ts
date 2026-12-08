@@ -29,6 +29,42 @@ export interface RequestOptions {
   skipCsrf?: boolean;
 }
 
+export interface CamelizeOptions {
+  /** Keys whose values are kept verbatim (neither keys nor nested values camelized). */
+  skipKeys?: ReadonlySet<string>;
+  /** Keys whose immediate dict keys stay verbatim while nested values are recursively camelized. */
+  dictKeys?: ReadonlySet<string>;
+}
+
+const toCamelKey = (key: string): string =>
+  key.replace(/_([a-z0-9])/g, (_, ch: string) => ch.toUpperCase());
+
+export function camelizeKeys<T = unknown>(input: unknown, opts?: CamelizeOptions): T {
+  if (Array.isArray(input)) return input.map((v) => camelizeKeys(v, opts)) as T;
+  if (input === null || typeof input !== "object") return input as T;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    const ck = toCamelKey(k);
+    if (opts?.skipKeys?.has(k) || opts?.skipKeys?.has(ck)) {
+      out[ck] = v;
+    } else if (
+      (opts?.dictKeys?.has(k) || opts?.dictKeys?.has(ck)) &&
+      v !== null &&
+      typeof v === "object" &&
+      !Array.isArray(v)
+    ) {
+      const dict: Record<string, unknown> = {};
+      for (const [dk, dv] of Object.entries(v as Record<string, unknown>)) {
+        dict[dk] = camelizeKeys(dv, opts);
+      }
+      out[ck] = dict;
+    } else {
+      out[ck] = camelizeKeys(v, opts);
+    }
+  }
+  return out as T;
+}
+
 let csrfPromise: Promise<string> | null = null;
 
 export function getCsrfTokenFromCookie(): string | null {
@@ -39,31 +75,19 @@ export function getCsrfTokenFromCookie(): string | null {
 
 export async function fetchCsrfToken(): Promise<string> {
   const existing = getCsrfTokenFromCookie();
-  if (existing) {
-    return existing;
-  }
-
-  if (csrfPromise) {
-    return csrfPromise;
-  }
-
+  if (existing) return existing;
+  if (csrfPromise) return csrfPromise;
   csrfPromise = (async () => {
     try {
       const url = new URL(`${BASE_URL}/auth/csrf`, window.location.origin);
-      const res = await fetch(url.toString(), {
-        method: "GET",
-        credentials: "include",
-      });
-      if (!res.ok) {
-        throw new Error("Failed to fetch CSRF token");
-      }
+      const res = await fetch(url.toString(), { method: "GET", credentials: "include" });
+      if (!res.ok) throw new Error("Failed to fetch CSRF token");
       const data = (await res.json()) as { csrf_token: string };
       return data.csrf_token;
     } finally {
       csrfPromise = null;
     }
   })();
-
   return csrfPromise;
 }
 
@@ -74,25 +98,18 @@ export async function request<T>(
 ): Promise<T> {
   const url = new URL(`${BASE_URL}${path}`, window.location.origin);
   if (options.params) {
-    Object.entries(options.params).forEach(([k, v]) => {
-      if (v !== undefined && v !== null) {
-        url.searchParams.set(k, String(v));
-      }
-    });
+    for (const [k, v] of Object.entries(options.params)) {
+      if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+    }
   }
 
   const method = (init.method || "GET").toUpperCase();
   const headers = new Headers(init.headers);
-
-  if (!headers.has("Accept")) {
-    headers.set("Accept", "application/json");
-  }
-
+  if (!headers.has("Accept")) headers.set("Accept", "application/json");
   if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  // Auto CSRF for mutating methods
   if (["POST", "PUT", "DELETE", "PATCH"].includes(method) && !options.skipCsrf) {
     let token = getCsrfTokenFromCookie();
     if (!token) {
@@ -102,17 +119,10 @@ export async function request<T>(
         // Fallback: continue without header or gateway will intercept
       }
     }
-    if (token && !headers.has("X-CSRF-Token")) {
-      headers.set("X-CSRF-Token", token);
-    }
+    if (token && !headers.has("X-CSRF-Token")) headers.set("X-CSRF-Token", token);
   }
 
-  const response = await fetch(url.toString(), {
-    ...init,
-    method,
-    headers,
-    credentials: "include",
-  });
+  const response = await fetch(url.toString(), { ...init, method, headers, credentials: "include" });
 
   if (!response.ok) {
     let errorData: Partial<ErrorResponse> = {};
@@ -121,99 +131,58 @@ export async function request<T>(
     } catch {
       // Body is not JSON
     }
-
     const traceId =
       errorData.trace_id ||
       response.headers.get("X-Request-Id") ||
       response.headers.get("X-Trace-Id") ||
       undefined;
-
     const errorCode = errorData.code || `HTTP_${response.status}`;
     const errorMessage = errorData.message || response.statusText || "请求失败";
 
-    if (response.status === 401 && !options.skipAuth) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("auth:unauthorized", {
-            detail: { status: 401, code: errorCode, message: errorMessage },
-          })
-        );
-      }
+    if (response.status === 401 && !options.skipAuth && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("auth:unauthorized", { detail: { status: 401, code: errorCode, message: errorMessage } })
+      );
     }
-
-    // ADR 0010 gate segment 5: funnel temp-password sessions to /change-password
     if (errorCode === "AUTH_PASSWORD_CHANGE_REQUIRED" && typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("auth:password-change-required", { detail: { message: errorMessage } })
       );
     }
-
     throw new ApiError(response.status, errorMessage, errorCode, errorData.details, traceId);
   }
 
-  if (response.status === 204) {
-    return {} as T;
-  }
-
-  return response.json();
+  return response.status === 204 ? ({} as T) : response.json();
 }
+
+const sendJson = <T>(method: string, path: string, body?: unknown, options: RequestOptions = {}) =>
+  request<T>(path, { method, body: body !== undefined ? JSON.stringify(body) : undefined }, options);
 
 export function apiGet<T>(
   path: string,
-  params?: Record<string, string | number | boolean | undefined | null>,
+  params?: RequestOptions["params"],
   options: RequestOptions = {}
 ): Promise<T> {
   return request<T>(path, { method: "GET" }, { ...options, params });
 }
 
-export function apiPost<T>(
+export function apiGetCamel<T>(
   path: string,
-  body?: unknown,
-  options: RequestOptions = {}
+  params?: RequestOptions["params"],
+  options: RequestOptions & { camelize?: CamelizeOptions } = {}
 ): Promise<T> {
-  return request<T>(
-    path,
-    {
-      method: "POST",
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    },
-    options
-  );
+  const { camelize, ...reqOpts } = options;
+  return apiGet<unknown>(path, params, reqOpts).then((raw) => camelizeKeys<T>(raw, camelize));
 }
 
-export function apiPut<T>(
-  path: string,
-  body?: unknown,
-  options: RequestOptions = {}
-): Promise<T> {
-  return request<T>(
-    path,
-    {
-      method: "PUT",
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    },
-    options
-  );
-}
+export const apiPost = <T>(path: string, body?: unknown, options?: RequestOptions) =>
+  sendJson<T>("POST", path, body, options);
 
-export function apiPatch<T>(
-  path: string,
-  body?: unknown,
-  options: RequestOptions = {}
-): Promise<T> {
-  return request<T>(
-    path,
-    {
-      method: "PATCH",
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    },
-    options
-  );
-}
+export const apiPut = <T>(path: string, body?: unknown, options?: RequestOptions) =>
+  sendJson<T>("PUT", path, body, options);
 
-export function apiDelete<T>(
-  path: string,
-  options: RequestOptions = {}
-): Promise<T> {
-  return request<T>(path, { method: "DELETE" }, options);
-}
+export const apiPatch = <T>(path: string, body?: unknown, options?: RequestOptions) =>
+  sendJson<T>("PATCH", path, body, options);
+
+export const apiDelete = <T>(path: string, options: RequestOptions = {}) =>
+  request<T>(path, { method: "DELETE" }, options);

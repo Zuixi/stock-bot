@@ -50,76 +50,31 @@ export interface SessionInfo {
   created_at: string;
 }
 
-/**
- * Login user with credentials and obtain session cookies.
- */
-export function login(
-  payload: UserLoginPayload,
-  options?: RequestOptions
-): Promise<AuthResponseData> {
-  return apiPost<AuthResponseData>("/auth/login", payload, {
-    skipAuth: true,
-    ...options,
-  });
-}
+export const login = (payload: UserLoginPayload, options?: RequestOptions): Promise<AuthResponseData> =>
+  apiPost<AuthResponseData>("/auth/login", payload, { skipAuth: true, ...options });
 
-/**
- * Logout current session and clear server/client cookies.
- */
-export function logout(options?: RequestOptions): Promise<{ message: string }> {
-  return apiPost<{ message: string }>("/auth/logout", {}, options);
-}
+export const logout = (options?: RequestOptions): Promise<{ message: string }> =>
+  apiPost<{ message: string }>("/auth/logout", {}, options);
 
-/**
- * Get current session profile and permissions.
- */
-export function getSession(options?: RequestOptions): Promise<UserProfile> {
-  return apiGet<UserProfile>("/auth/session", undefined, options);
-}
+export const getSession = (options?: RequestOptions): Promise<UserProfile> =>
+  apiGet<UserProfile>("/auth/session", undefined, options);
 
-/**
- * Alias for getSession using /auth/me endpoint.
- */
-export function getMe(options?: RequestOptions): Promise<UserProfile> {
-  return apiGet<UserProfile>("/auth/me", undefined, options);
-}
+export const getMe = (options?: RequestOptions): Promise<UserProfile> =>
+  apiGet<UserProfile>("/auth/me", undefined, options);
 
-/**
- * Update own profile (partial update: username / email / display name).
- */
-export function updateProfile(
-  payload: UpdateProfilePayload,
-  options?: RequestOptions
-): Promise<UserProfile> {
-  return apiPatch<UserProfile>("/auth/profile", payload, options);
-}
+export const updateProfile = (payload: UpdateProfilePayload, options?: RequestOptions): Promise<UserProfile> =>
+  apiPatch<UserProfile>("/auth/profile", payload, options);
 
-/**
- * Change own password; clears the forced temp-password gate.
- */
-export function changePassword(
+export const changePassword = (
   payload: ChangePasswordPayload,
   options?: RequestOptions
-): Promise<{ message: string }> {
-  return apiPost<{ message: string }>("/auth/change-password", payload, options);
-}
+): Promise<{ message: string }> =>
+  apiPost<{ message: string }>("/auth/change-password", payload, options);
 
-/**
- * Get or refresh CSRF token.
- */
-export function getCsrf(options?: RequestOptions): Promise<CsrfResponseData> {
-  return apiGet<CsrfResponseData>("/auth/csrf", undefined, {
-    skipAuth: true,
-    skipCsrf: true,
-    ...options,
-  });
-}
+export const getCsrf = (options?: RequestOptions): Promise<CsrfResponseData> =>
+  apiGet<CsrfResponseData>("/auth/csrf", undefined, { skipAuth: true, skipCsrf: true, ...options });
 
-/**
- * List active user sessions.
- */
-export function listSessions(options?: RequestOptions): Promise<SessionInfo[]> {
-  return apiGet<SessionInfo[]>("/auth/sessions", undefined, options);
-}
+export const listSessions = (options?: RequestOptions): Promise<SessionInfo[]> =>
+  apiGet<SessionInfo[]>("/auth/sessions", undefined, options);
 
 export { fetchCsrfToken };

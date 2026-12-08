@@ -4,33 +4,30 @@ from datetime import date, datetime
 
 from pydantic import BaseModel
 
+from app.schemas.common import ExSymName, OrmModel
 
-class DailyQuoteOut(BaseModel):
+
+class _OhlcReqClose(OrmModel):
     trade_date: date
     open: float | None
     high: float | None
     low: float | None
     close: float
-    volume: int | None
     amount: float | None
+
+
+class DailyQuoteOut(_OhlcReqClose):
+    volume: int | None
     adj_factor: float | None
 
-    model_config = {"from_attributes": True}
 
-
-class KlineResponse(BaseModel):
-    symbol: str
-    name: str
-    exchange: str
+class KlineResponse(ExSymName):
     data: list[DailyQuoteOut]
     adjust: str = "raw"
     adjust_available: bool = True
 
 
-class LatestQuoteOut(BaseModel):
-    symbol: str
-    name: str
-    exchange: str
+class LatestQuoteOut(ExSymName):
     trade_date: date
     close: float
     volume: int | None
@@ -49,17 +46,9 @@ class BatchQuotesResponse(BaseModel):
     status: str = "pending"
 
 
-class IndexDailyOut(BaseModel):
-    trade_date: date
-    open: float | None
-    high: float | None
-    low: float | None
-    close: float
+class IndexDailyOut(_OhlcReqClose):
     pre_close: float | None
     volume: float | None
-    amount: float | None
-
-    model_config = {"from_attributes": True}
 
 
 class IndexKlineResponse(BaseModel):

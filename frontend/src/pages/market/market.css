@@ -1,153 +1,22 @@
-/*
- * 行情中心页样式（Stage C，契约 docs/design/landing-market-theme.md §4）
- * 卡片规范：--bg-panel 底、1px --border、8px 圆角；颜色一律走 CSS 变量随明暗切换。
- */
-
-.market-page-head {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-
-/* 数据来源入口（Phase 1 §W2.1 的补偿行）：靠右、12px、--text-secondary。
-   `margin-left: auto` 把它推到副标题之后的行尾；窄屏 flex-wrap 后独占一行，
-   此时 auto 左边距无副作用（满宽）。 */
-.market-page-head__sources {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--text-secondary);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.market-page-head__sources:hover {
-  color: var(--accent);
-}
-
-/* 同行的第二个入口（监管异动雷达）：不再抢 auto 边距，紧跟「数据来源」之后。 */
-.market-page-head__link {
-  font-size: 12px;
-  color: var(--text-secondary);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.market-page-head__link:hover {
-  color: var(--accent);
-}
-
-/* 顶部分类 Tab（TV 风）：大字号 + 底部分隔线。
-   P1-1 第二轮后它不再是"面板开关"，而是**分区导航**（内容已全部堆叠在下方）：标签条吸附在
-   顶部，长页里随时可切分区。三条硬约束（实测得来，不是审美）：
-   ① `top` 必须是**顶栏高度** `64px`，不是 0 —— 全站 `Header` 也是 `position: sticky; top: 0`
-      （z-index 100 > 本条的 20），写 0 会让导航**滑到顶栏底下**（等于吸附后消失）；
-   ② 吸附态**必须不透明**（--bg-page），否则下层卡片会从标签缝隙里透出来；
-   ③ `ant-tabs-nav` 的 16px 下边距收成 0，改由本容器 padding 负责与分区标题的间距。
-   实测（1440/390 两档）：Header 64px、导航条 52px（44 + 8 padding）。 */
-.market-page > .ant-tabs.market-page__nav {
-  position: sticky;
-  top: 64px;
-  z-index: 20;
-  background: var(--bg-page);
-  padding-bottom: 8px;
-}
-
-.market-page > .ant-tabs {
-  margin-bottom: 4px;
-}
-
-.market-page > .ant-tabs .ant-tabs-nav {
-  margin-bottom: 16px;
-}
-
-.market-page > .ant-tabs.market-page__nav .ant-tabs-nav {
-  margin-bottom: 0;
-}
-
-/* 导航只负责"去哪一块"：五个 item 没有 children，AntD 仍会渲染一个空的 content-holder，
-   给它留白会读成"下面还有一块没加载"。 */
-.market-page > .ant-tabs.market-page__nav .ant-tabs-content-holder {
-  display: none;
-}
-
-.market-page > .ant-tabs .ant-tabs-tab {
-  font-size: 15px;
-  padding-top: 10px;
-  padding-bottom: 10px;
-}
-
-/* 卡片阵列统一 8px 圆角（覆盖全局 token 的 6px） */
-.market-page .ant-card {
-  border-radius: 8px;
-}
-
-/* 情绪分区的盘中/收盘口径切换（Task 13）：**P1-1 第二轮起它是短线情绪分区的维度条内容**
-   （唯一真可切换的维度），故不再自带 `margin-bottom` —— 间距归分区维度条所有，
-   两处都写会得到 12+12 的空档。控件与提示仍同一行，窄屏换行。 */
-.sentiment-mode-switch {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.sentiment-mode-switch__hint {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-/* 回落态必须比普通说明更显眼：数字来自上一交易日，用户不能误读成"今天的盘中"。 */
-.sentiment-mode-switch__hint[data-fallback="true"] {
-  color: var(--color-warning, #d97706);
-  font-weight: 500;
-}
-
-/* ---- Task 16：可点击条目的语义化后的版式 ---- */
-
-/* 热门板块行内容骨架（原内联样式，因行本体现在包了一层 <button> 而抽出） */
-.hot-board-row {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  gap: 12px;
-}
-
-/* 行本体是 <button>（打开成分股抽屉，**不跳转**）：清掉浏览器默认按钮皮，只留排版。
-   按钮自带 Tab 聚焦与 Enter/Space 触发，无需手写 onKeyDown。 */
+.market-page-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.market-page-head__sources, .market-page-head__link { font-size: 12px; color: var(--text-secondary); text-decoration: none; white-space: nowrap; }
+.market-page-head__sources { margin-left: auto; }
+.market-page-head__sources:hover, .market-page-head__link:hover { color: var(--accent); }
+.market-page > .ant-tabs.market-page__nav { position: sticky; top: 64px; z-index: 20; background: var(--bg-page); padding-bottom: 8px; }
+.market-page > .ant-tabs { margin-bottom: 4px; }
+.market-page > .ant-tabs .ant-tabs-nav { margin-bottom: 16px; }
+.market-page > .ant-tabs.market-page__nav .ant-tabs-nav { margin-bottom: 0; }
+.market-page > .ant-tabs.market-page__nav .ant-tabs-content-holder { display: none; }
+.market-page > .ant-tabs .ant-tabs-tab { font-size: 15px; padding-top: 10px; padding-bottom: 10px; }
+.market-page .ant-card { border-radius: 8px; }
+.sentiment-mode-switch { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sentiment-mode-switch__hint { font-size: 12px; color: var(--text-secondary); }
+.sentiment-mode-switch__hint[data-fallback="true"] { color: var(--color-warning, #d97706); font-weight: 500; }
+.hot-board-row { display: flex; align-items: center; width: 100%; gap: 12px; }
 .hot-board-row__button {
-  display: block;
-  width: 100%;
-  margin: 0;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+  display: block; width: 100%; margin: 0; padding: 4px 6px; border: 0; border-radius: 6px;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
-
-.hot-board-row__button:hover {
-  background: var(--hover);
-}
-
-/* 键盘聚焦必须可见：鼠标悬停态之外单独给聚焦环（WCAG 2.4.7） */
-.hot-board-row__button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* 申万一级行业卡整卡是链接：<a> 只作命中区，视觉全交给内部 Card（hoverable） */
-.industry-level1-link {
-  display: block;
-  color: inherit;
-  text-decoration: none;
-}
-
-.industry-level1-link:hover {
-  color: inherit;
-  text-decoration: none;
-}
+.hot-board-row__button:hover { background: var(--hover); }
+.hot-board-row__button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.industry-level1-link, .industry-level1-link:hover { display: block; color: inherit; text-decoration: none; }

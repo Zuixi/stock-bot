@@ -4,8 +4,10 @@ from datetime import date, datetime
 
 from pydantic import BaseModel
 
+from app.schemas.common import ExSymName, OrmModel
 
-class StockFeatureOut(BaseModel):
+
+class StockFeatureOut(OrmModel):
     stock_id: int
     asof_date: date
     window_days: int
@@ -22,8 +24,6 @@ class StockFeatureOut(BaseModel):
     volume_volatility: float | None
     created_at: datetime
 
-    model_config = {"from_attributes": True}
-
 
 class RadarAxis(BaseModel):
     name: str
@@ -31,10 +31,7 @@ class RadarAxis(BaseModel):
     percentile: float | None = None
 
 
-class RadarChartData(BaseModel):
-    symbol: str
-    name: str
-    exchange: str
+class RadarChartData(ExSymName):
     asof_date: date
     window_days: int
     axes: list[RadarAxis]

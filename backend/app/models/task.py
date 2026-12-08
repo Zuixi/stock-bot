@@ -1,40 +1,32 @@
 """Async task state ORM model."""
 
-import uuid
-from datetime import datetime
+from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, DateTime, Index, Text, func
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.models import _types as t
 
-TASK_STATUS_CHECK = CheckConstraint(
-    "status IN ('pending', 'running', 'completed', 'failed', 'cancelled')",
-    name="chk_task_status",
+TASK_STATUS_CHECK = t.ck(
+    "chk_task_status", "status IN ('pending', 'running', 'completed', 'failed', 'cancelled')"
 )
 
 
 class Task(Base):
-    """Tracks the state of an async background job."""
-
     __tablename__ = "tasks"
-    __table_args__ = (
+    __table_args__ = t.tbl(
+        "i:idx_tasks_status:status i:idx_tasks_type:type "
+        "i:idx_tasks_created:created_at i:idx_tasks_requested_by:requested_by",
         TASK_STATUS_CHECK,
-        Index("idx_tasks_status", "status"),
-        Index("idx_tasks_type", "type"),
-        Index("idx_tasks_created", "created_at"),
-        Index("idx_tasks_requested_by", "requested_by"),
     )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[t.UuidPK]
     type: Mapped[str] = mapped_column(nullable=False)
-    payload: Mapped[dict | None] = mapped_column(JSONB)
+    payload: Mapped[t.OptJson]
     status: Mapped[str] = mapped_column(default="pending", nullable=False)
     progress: Mapped[int] = mapped_column(default=0)
-    result: Mapped[dict | None] = mapped_column(JSONB)
-    error: Mapped[str | None] = mapped_column(Text)
-    requested_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    result: Mapped[t.OptJson]
+    error: Mapped[t.OptText]
+    requested_by: Mapped[t.OptUuid]
+    started_at: Mapped[t.OptDtTZ]
+    finished_at: Mapped[t.OptDtTZ]
+    created_at: Mapped[t.CreatedAt]

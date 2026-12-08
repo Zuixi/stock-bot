@@ -1,58 +1,11 @@
-/**
- * 占位模块的**路线图**数据（Phase 4 §5.7）。
- *
- * ## 为什么要有这个文件（而不是在页面里写死几行文案）
- *
- * 8 个占位路由（`check-routes.mjs` 的 `PLACEHOLDER_CONTRACT`）原先只渲染一句
- * 「X 模块尚未落地，页面结构已就位」——那句话**不携带任何信息**：用户既不知道这个模块
- * 会有哪些子模块，也不知道它卡在什么数据上。占位页本该回答的是"**这个模块需要什么数据**"。
- *
- * 本文件把 IA 文档 §2（各导航的子模块树，逐条转录 plan §3.3）里**已经拍过板**的子模块
- * 落成数据，于是：
- * - 渲染层（`PlaceholderNotice`）只负责排版，不持有业务知识；
- * - **原产地唯一**：子模块名逐字取自 IA §2，不在这里新造概念；
- * - 可机械校验：`e2e/placeholder.spec.ts` 断言 8 条占位路由**每条 ≥3 个 roadmap 项**
- *   （判据的来源是 `PLACEHOLDER_CONTRACT`，不是本文件的键集合——否则本文件漏一个模块，
- *   测试会连"该测谁"都不知道，正是 §2.1 那类假绿的形态）。
- *
- * ## 与"侧栏导航契约"的分工（历史说明）
- *
- * Phase 1 曾有一份 `MODULE_TREES`（`route-manifest.ts`）作为**侧栏导航契约**，每个节点必须
- * 给出一个**可去的真** `path`；本文件是**占位页的路线图**（节点带 `status` 与"缺什么数据"，
- * **不可点**）。两者同源（IA §2）但消费者不同，本就不该合并——把路线图塞进导航会造出指向
- * 不存在子路由的链接（"假路由"）。
- * owner 否决左侧栏后 `MODULE_TREES` 已随用途一起删除；这条分工原则仍然成立，故留档。
- */
-
-/** 子模块状态：只有两档，且**必须**由真实进度决定（不得写"即将上线"这种无判据的词） */
 export type RoadmapStatus = "规划中" | "接入中";
+export interface RoadmapItem { name: string; status: RoadmapStatus; needs: string; }
+export interface ModuleRoadmap { title: string; requires: string; items: RoadmapItem[]; }
 
-export interface RoadmapItem {
-  /** 子模块名，**逐字取自 IA 文档 §2** */
-  name: string;
-  status: RoadmapStatus;
-  /** 该子模块卡在什么数据/能力上（一句话，写给用户看，不是写给开发看的） */
-  needs: string;
-}
-
-export interface ModuleRoadmap {
-  /** 模块名，逐字取自 IA 文档 §1（与 `NAV_ROOTS` 的 title 一致） */
-  title: string;
-  /** 该模块需要的数据总览（占位页顶部那句「这个模块需要什么数据」） */
-  requires: string;
-  /** 3–5 个子模块（IA §2 全量；超过 5 个的模块截前 5 个，见各条注释） */
-  items: RoadmapItem[];
-}
-
-/**
- * 键 = **路由路径**（与 `PLACEHOLDER_CONTRACT` 同形），不是模块名——
- * 这样占位页可以按 `route.path` 直接取，不需要再做"路径 → 模块名"的映射表。
- */
 export const MODULE_ROADMAP: Record<string, ModuleRoadmap> = {
   "/company": {
     title: "公司分析",
     requires: "定量数据（行情 / 财务 / 估值）已有管道；资讯类卡片依赖文本抽取",
-    // IA §2.4 的 9 张卡；占位页只列前 5 张（把 9 张全铺开会把"路线图"变成第二份 README）
     items: [
       { name: "基本信息", status: "接入中", needs: "行情与名录已就绪，待与公司主表对齐口径" },
       { name: "风险红线", status: "接入中", needs: "ST / 退市 / 违规等风险标签的规则来源" },
@@ -134,7 +87,4 @@ export const MODULE_ROADMAP: Record<string, ModuleRoadmap> = {
   },
 };
 
-/** 取某条占位路由的路线图；未登记返回 `undefined`（调用方负责降级，不静默编数据） */
-export function roadmapOf(path: string): ModuleRoadmap | undefined {
-  return MODULE_ROADMAP[path];
-}
+export const roadmapOf = (path: string): ModuleRoadmap | undefined => MODULE_ROADMAP[path];

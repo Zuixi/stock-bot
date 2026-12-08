@@ -5,8 +5,10 @@ from datetime import date, datetime
 
 from pydantic import BaseModel
 
+from app.schemas.common import ExSymName, OrmModel
 
-class ClusteringRunOut(BaseModel):
+
+class ClusteringRunOut(OrmModel):
     id: uuid.UUID
     name: str | None
     algorithm: str
@@ -19,8 +21,6 @@ class ClusteringRunOut(BaseModel):
     status: str
     is_default: bool
     created_at: datetime
-
-    model_config = {"from_attributes": True}
 
 
 class ClusterDistributionItem(BaseModel):
@@ -35,21 +35,16 @@ class ClusterDistributionOut(BaseModel):
     distribution: list[ClusterDistributionItem]
 
 
-class ClusterMemberOut(BaseModel):
+class ClusterMemberOut(ExSymName):
     stock_id: int
-    symbol: str
-    name: str
-    exchange: str
     cluster_label: int
     distance: float | None
 
 
-class ClusterExplanationOut(BaseModel):
+class ClusterExplanationOut(OrmModel):
     cluster_label: int
     summary: str
     input_summary: str | None
     model_version: str | None
     disclaimer: str | None
     created_at: datetime
-
-    model_config = {"from_attributes": True}

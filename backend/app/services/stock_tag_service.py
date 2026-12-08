@@ -2,31 +2,22 @@
 
 from __future__ import annotations
 
-import logging
+from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.sw_industry import StockCustomSwTag, SwIndustryClass
 
-logger = logging.getLogger(__name__)
 
-
-async def get_custom_sw_tags(db: AsyncSession, symbol: str) -> list[dict]:
-    """Return all custom SW tags for *symbol* with resolved names."""
+async def get_custom_sw_tags(db: AsyncSession, symbol: str) -> list[dict[str, Any]]:
+    t, c = StockCustomSwTag, SwIndustryClass
     rows = (
         await db.execute(
-            select(
-                StockCustomSwTag.industry_code,
-                SwIndustryClass.industry_name,
-                SwIndustryClass.level,
-            )
-            .join(
-                SwIndustryClass,
-                SwIndustryClass.industry_code == StockCustomSwTag.industry_code,
-            )
-            .where(StockCustomSwTag.symbol == symbol)
-            .order_by(SwIndustryClass.level, SwIndustryClass.industry_code)
+            select(t.industry_code, c.industry_name, c.level)
+            .join(c, c.industry_code == t.industry_code)
+            .where(t.symbol == symbol)
+            .order_by(c.level, c.industry_code)
         )
     ).all()
     return [
@@ -37,46 +28,36 @@ async def get_custom_sw_tags(db: AsyncSession, symbol: str) -> list[dict]:
 
 async def set_custom_sw_tags(
     db: AsyncSession, symbol: str, industry_codes: list[str]
-) -> list[dict]:
-    """Replace all custom SW tags for *symbol*. Returns the new tag list."""
+) -> list[dict[str, Any]]:
     if industry_codes:
-        valid = (
+        c = SwIndustryClass
+        valid = set(
             (
                 await db.execute(
-                    select(SwIndustryClass.industry_code).where(
-                        SwIndustryClass.industry_code.in_(industry_codes),
-                        SwIndustryClass.level.in_([2, 3]),
+                    select(c.industry_code).where(
+                        c.industry_code.in_(industry_codes), c.level.in_([2, 3])
                     )
                 )
             )
             .scalars()
             .all()
         )
-        valid_set = set(valid)
-        invalid = [c for c in industry_codes if c not in valid_set]
-        if invalid:
+        if invalid := [code for code in industry_codes if code not in valid]:
             raise ValueError(f"Invalid or non-L2/L3 industry codes: {invalid}")
-
     await db.execute(delete(StockCustomSwTag).where(StockCustomSwTag.symbol == symbol))
-
     for code in dict.fromkeys(industry_codes):
         db.add(StockCustomSwTag(symbol=symbol, industry_code=code))
     await db.flush()
-
     return await get_custom_sw_tags(db, symbol)
 
 
-async def list_sw_options(db: AsyncSession, level: int) -> list[dict]:
-    """Return SW industry nodes at the given *level* (2 or 3) for dropdown."""
+async def list_sw_options(db: AsyncSession, level: int) -> list[dict[str, Any]]:
+    c = SwIndustryClass
     rows = (
         await db.execute(
-            select(
-                SwIndustryClass.industry_code,
-                SwIndustryClass.industry_name,
-                SwIndustryClass.parent_code,
-            )
-            .where(SwIndustryClass.level == level)
-            .order_by(SwIndustryClass.industry_code)
+            select(c.industry_code, c.industry_name, c.parent_code)
+            .where(c.level == level)
+            .order_by(c.industry_code)
         )
     ).all()
     return [

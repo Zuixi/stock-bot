@@ -1,7 +1,5 @@
 import { apiGet } from "./client";
 
-/** 后端 `GET /api/v1/provenance/{metric_key}` 的响应（P7）。 */
-
 export interface ProvenanceMetric {
   key: string;
   label: string;
@@ -49,12 +47,11 @@ export interface ProvenanceQuery {
   scopeKey?: string | null;
 }
 
-export function fetchProvenance(
+export const fetchProvenance = (
   metricKey: string,
   query: ProvenanceQuery = {}
-): Promise<ProvenancePayload> {
-  return apiGet<ProvenancePayload>(`/api/v1/provenance/${metricKey}`, {
+): Promise<ProvenancePayload> =>
+  apiGet<ProvenancePayload>(`/api/v1/provenance/${metricKey}`, {
     date: query.date ?? undefined,
     scope_key: query.scopeKey ?? undefined,
   });
-}

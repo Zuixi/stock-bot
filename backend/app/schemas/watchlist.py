@@ -1,23 +1,23 @@
 """User watchlist request/response schemas."""
 
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.schemas.common import OrmModel
+
 
 class WatchlistItemIn(BaseModel):
-    """Schema for adding/updating a stock in a watchlist."""
-
-    symbol: str = Field(..., min_length=1, max_length=10, description="Stock code / symbol")
-    exchange: str | None = Field(default=None, max_length=32, description="Exchange code if known")
-    notes: str | None = Field(default=None, description="Optional user notes")
-    sort_order: int | None = Field(default=None, ge=0, description="Sort position")
+    symbol: str = Field(..., min_length=1, max_length=10)
+    exchange: str | None = Field(default=None, max_length=32)
+    notes: str | None = None
+    sort_order: int | None = Field(default=None, ge=0)
 
 
-class WatchlistItemOut(BaseModel):
-    """Schema for returning a single watchlist stock item."""
-
+class WatchlistItemOut(OrmModel):
     id: uuid.UUID
     watchlist_id: uuid.UUID
     symbol: str
@@ -27,19 +27,13 @@ class WatchlistItemOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    model_config = {"from_attributes": True}
-
 
 class WatchlistCreateIn(BaseModel):
-    """Schema for creating a new named watchlist."""
-
     name: str = Field(..., min_length=1, max_length=64)
     is_default: bool = False
 
 
-class WatchlistOut(BaseModel):
-    """Schema for returning a watchlist container with items."""
-
+class WatchlistOut(OrmModel):
     id: uuid.UUID
     user_id: uuid.UUID
     name: str
@@ -48,10 +42,6 @@ class WatchlistOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    model_config = {"from_attributes": True}
-
 
 class WatchlistReorderIn(BaseModel):
-    """Schema for reordering symbols within a watchlist."""
-
-    symbols: list[str] = Field(..., description="Ordered list of stock symbols")
+    symbols: list[str]

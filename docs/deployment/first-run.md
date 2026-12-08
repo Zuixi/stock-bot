@@ -10,14 +10,13 @@
 
 ## 步骤
 
-### 1. 环境变量（两个文件，勿混用）
+### 1. 环境变量（统一根目录 `.env`）
 
 ```bash
 cp .env.docker.example .env
-cp backend/.env.example backend/.env
 ```
 
-在 `backend/.env` 填入真实 `TUSHARE_TOKEN`。根目录 `.env` 与 `backend/.env` 分工见 [`index.md`「环境变量配置」](./index.md#环境变量配置)。
+在根目录 `.env` 填入真实 `TUSHARE_TOKEN`（详情见 [`index.md`「环境变量配置」](./index.md#环境变量配置)）。
 
 ### 2. 预构建前端（网络受限或首次 compose 必做）
 
@@ -34,11 +33,11 @@ docker compose up -d --build
 docker compose ps
 ```
 
-端口与 URL 以 [`index.md` 权威表](./index.md) 为准；行情台通常经网关 **http://localhost**（不是直连 `:8000`）。
+端口与 URL 以 [`index.md` 权威表](./index.md) 为准；行情台通常经网关 **http://localhost:12280**（不是直连 `:8000`）。
 
 ### 4. 验证页面
 
-- 打开 **http://localhost** → 行情相关页面可加载（免登录区块）
+- 打开 **http://localhost:12280** → 行情相关页面可加载（免登录区块）
 - 需登录功能（自选等）须在网关下测，见 [ADR 0002](../decisions/0002-split-auth-service-and-forward-auth.md)
 
 ### 5. 本地快检

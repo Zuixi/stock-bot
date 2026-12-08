@@ -1,471 +1,248 @@
-"""Authentication and Session management API routes."""
+"""Authentication and session management API routes."""
 
 import hmac
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
-from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Cookie, Depends, Request, Response
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import selectinload
 
-from app.api.deps import extract_client_meta as _extract_client_meta
-from app.api.deps import get_session_user, verify_session_csrf
+from app import schemas as sc
+from app.api.deps import (
+    CsrfHeader,
+    DbDep,
+    RedisDep,
+    SessionCookie,
+    SessionUserDep,
+    verify_session_csrf,
+)
 from app.config import settings
-from app.core.crypto import (
-    generate_csrf_token,
-    hash_password,
-    hash_token,
-    verify_and_update_password,
-    verify_csrf_token,
-)
-from app.core.database import get_db
-from app.core.redis import get_redis
-from app.models.user import AuthUser
-from app.schemas.auth import (
-    AuthResponse,
-    ChangePasswordRequest,
-    CsrfResponse,
-    SessionOut,
-    UpdateProfileRequest,
-    UserLoginRequest,
-    UserOut,
-)
-from app.services.audit_service import record_audit_event
-from app.services.auth_service import AuthService, load_user
+from app.core import crypto, http_error
+from app.core.user_status import login_denial, password_credential
+from app.models import AuthUser
+from app.services import auth_service as svc
+from app.services.auth_service import extract_client_meta as _extract_client_meta
 from app.services.session_service import SessionService
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+_audit = svc.record_audit_event
+_DENIAL_EVENTS = {
+    "AUTH_ACCOUNT_SUSPENDED": "auth.login.suspended",
+    "AUTH_TEMP_PASSWORD_EXPIRED": "auth.login.temp_password_expired",
+    "AUTH_INVALID_CREDENTIALS": "auth.login.locked",
+}
 
 
-async def _require_csrf_double_submit(
-    stockbot_csrf: str | None = Cookie(default=None),
-    x_csrf_token: str | None = Header(default=None, alias="X-CSRF-Token"),
+async def _csrf_double_submit(
+    cookie: Annotated[str | None, Cookie(alias="stockbot_csrf")] = None, csrf: CsrfHeader = None
 ) -> None:
-    """Anonymous double-submit CSRF guard (applied to register / login).
-
-    The client must first ``GET /auth/csrf`` to receive the ``stockbot_csrf``
-    cookie, then echo the token back in the ``X-CSRF-Token`` header. Both must
-    be present and equal (constant-time comparison), otherwise the request is
-    rejected with 403 AUTH_CSRF_FAILED.
-    """
-    if (
-        not stockbot_csrf
-        or not x_csrf_token
-        or not hmac.compare_digest(stockbot_csrf, x_csrf_token)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "AUTH_CSRF_FAILED", "message": "CSRF 校验失败"},
-        )
+    if not cookie or not csrf or not hmac.compare_digest(cookie, csrf):
+        raise http_error(403, "AUTH_CSRF_FAILED", "CSRF 校验失败")
 
 
-def _extract_trace_id(request: Request, x_request_id: str | None = None) -> str:
-    """Extract or generate trace ID."""
-    if x_request_id:
-        return x_request_id
-    state_trace = getattr(request.state, "trace_id", None)
-    if isinstance(state_trace, str):
-        return state_trace
-    return "req-unknown"
-
-
-def _set_auth_cookies(
-    response: Response,
-    session_id: str,
-    csrf_token: str,
-    max_age: int = 86400,
-) -> None:
-    """Set HttpOnly Session Cookie and JavaScript-readable CSRF Cookie."""
-    # 1. stockbot_session (HttpOnly)
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=session_id,
+def _set_cookie(resp: Response, key: str, value: str, max_age: int, *, httponly: bool) -> None:
+    resp.set_cookie(
+        key=key,
+        value=value,
         max_age=max_age,
         expires=max_age,
         path="/",
         domain=settings.cookie_domain,
         secure=settings.cookie_secure,
-        httponly=True,
-        samesite=settings.cookie_samesite,
-    )
-    # 2. stockbot_csrf (Accessible to JS for X-CSRF-Token injection)
-    response.set_cookie(
-        key=settings.csrf_cookie_name,
-        value=csrf_token,
-        max_age=max_age,
-        expires=max_age,
-        path="/",
-        domain=settings.cookie_domain,
-        secure=settings.cookie_secure,
-        httponly=False,
+        httponly=httponly,
         samesite=settings.cookie_samesite,
     )
 
 
-def _clear_auth_cookies(response: Response) -> None:
-    """Clear session and CSRF cookies."""
-    response.delete_cookie(
-        key=settings.session_cookie_name,
-        path="/",
-        domain=settings.cookie_domain,
-    )
-    response.delete_cookie(
-        key=settings.csrf_cookie_name,
-        path="/",
-        domain=settings.cookie_domain,
-    )
-
-
-@router.post(
-    "/register",
-    summary="Self-registration is disabled (invite-only, ADR 0010)",
-    dependencies=[Depends(_require_csrf_double_submit)],
-)
+@router.post("/register", dependencies=[Depends(_csrf_double_submit)])
 async def register() -> None:
-    """Invite-only system: accounts are provisioned by an admin (or the
-    bootstrap CLI). The route stays alive to return an explicit code instead
-    of a misleading 404 for old clients."""
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail={
-            "code": "AUTH_REGISTRATION_DISABLED",
-            "message": "本系统为邀请制，请联系管理员开户",
-        },
-    )
+    raise http_error(403, "AUTH_REGISTRATION_DISABLED", "本系统为邀请制，请联系管理员开户")
 
 
-@router.post(
-    "/login",
-    response_model=AuthResponse,
-    summary="User login with credentials and issue session cookies",
-    dependencies=[Depends(_require_csrf_double_submit)],
-)
+@router.post("/login", response_model=sc.AuthResponse, dependencies=[Depends(_csrf_double_submit)])
 async def login(
-    req: UserLoginRequest,
-    request: Request,
-    response: Response,
-    db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
-    x_request_id: str | None = Header(default=None, alias="X-Request-Id"),
-) -> AuthResponse:
-    """Authenticate credentials, create Redis session, and set HttpOnly session cookie.
-
-    Session/CSRF credentials are only delivered via Set-Cookie — never in the body.
-    """
-    ip, ua = _extract_client_meta(request)
-    trace_id = _extract_trace_id(request, x_request_id)
-    auth_service = AuthService(redis)
-
-    user_out, session_id, csrf_token, expires_in = await auth_service.authenticate_user(
-        db=db,
-        req=req,
-        ip_address=ip,
-        user_agent=ua,
-        trace_id=trace_id,
+    req: sc.UserLoginRequest, request: Request, response: Response, db: DbDep, redis: RedisDep
+) -> sc.AuthResponse:
+    now, ident = datetime.now(UTC), func.lower(req.username_or_email)
+    stmt = (
+        select(AuthUser)
+        .options(selectinload(AuthUser.credentials))
+        .where(or_(func.lower(AuthUser.username) == ident, func.lower(AuthUser.email) == ident))
     )
+    user = (await db.execute(stmt)).scalar_one_or_none()
+    cred = password_credential(user) if user else None
 
-    _set_auth_cookies(response, session_id, csrf_token, max_age=expires_in)
+    if user is None or cred is None or not cred.password_hash:
+        crypto.verify_and_update_password(req.password, svc.dummy_hash())
+        info = {"target": req.username_or_email, "reason": "user_not_found"}
+        await _audit(db, "auth.login.failed", "FAILED", None, request, info)
+        raise http_error(401, "AUTH_INVALID_CREDENTIALS", "用户名或密码错误")
 
-    return AuthResponse(user=user_out, expires_in=expires_in)
+    ok, rehash = crypto.verify_and_update_password(req.password, cred.password_hash)
+    if not ok:
+        user.failed_attempts += 1
+        if user.failed_attempts >= 5:
+            user.status, user.locked_until = "locked", now + timedelta(minutes=15)
+        await db.commit()
+        info_fail = {"failed_attempts": user.failed_attempts}
+        await _audit(db, "auth.login.failed", "FAILED", user.id, request, info_fail)
+        raise http_error(401, "AUTH_INVALID_CREDENTIALS", "用户名或密码错误")
+
+    if denial := login_denial(user, now):
+        st, code, msg = denial
+        ev = _DENIAL_EVENTS.get(code, "auth.login.denied")
+        await _audit(db, ev, "DENIED", user.id, request, {"denial_code": code})
+        raise http_error(st, code, msg)
+
+    if user.status == "locked":
+        user.status = "active"
+    if rehash:
+        cred.password_hash, cred.password_updated_at = rehash, now
+    user.failed_attempts, user.locked_until, user.last_login_at = 0, None, now
+    await db.commit()
+
+    roles, perms = await svc.get_user_roles_and_permissions(db, user.id)
+    ip, ua = _extract_client_meta(request)
+    must_chg = bool(cred.must_change_password)
+    sid, csrf, ttl = await SessionService(redis).create_session(
+        db, user.id, user.username, roles, perms, ip, ua, must_change_password=must_chg
+    )
+    await _audit(
+        db,
+        "auth.login.success",
+        "SUCCESS",
+        user.id,
+        request,
+        {"session_id_hash": crypto.hash_token(sid)},
+    )
+    _set_cookie(response, settings.session_cookie_name, sid, ttl, httponly=True)
+    _set_cookie(response, settings.csrf_cookie_name, csrf, ttl, httponly=False)
+    return sc.AuthResponse(user=svc.build_user_out(user, roles, perms), expires_in=ttl)
 
 
-@router.post(
-    "/logout",
-    summary="Logout and revoke active session",
-)
+@router.post("/logout")
 async def logout(
     request: Request,
     response: Response,
-    stockbot_session: str | None = Cookie(default=None),
-    x_csrf_token: str | None = Header(default=None, alias="X-CSRF-Token"),
-    db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
-    x_request_id: str | None = Header(default=None, alias="X-Request-Id"),
+    db: DbDep,
+    redis: RedisDep,
+    sid: SessionCookie = None,
+    csrf: CsrfHeader = None,
 ) -> dict[str, str]:
-    """Revoke session and clear cookies.
-
-    With a live session the X-CSRF-Token header must match the session-bound
-    CSRF token (constant-time comparison); cookie-only logout (no valid
-    session) skips the check and just clears cookies.
-    """
-    if stockbot_session:
-        session_service = SessionService(redis)
-        session_data = await session_service.get_session(stockbot_session, extend_ttl=False)
-        if session_data:
-            if not verify_csrf_token(session_data.get("csrf_token", ""), x_csrf_token or ""):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={"code": "AUTH_CSRF_FAILED", "message": "CSRF 校验失败"},
-                )
-
-            user_id = None
-            if session_data.get("user_id"):
-                user_id = uuid.UUID(session_data["user_id"])
-
-            await session_service.revoke_session(db, stockbot_session)
-
-            ip, ua = _extract_client_meta(request)
-            trace_id = _extract_trace_id(request, x_request_id)
-            await record_audit_event(
-                db,
-                event_type="auth.logout",
-                status="SUCCESS",
-                user_id=user_id,
-                ip_address=ip,
-                user_agent=ua,
-                trace_id=trace_id,
-                payload={"session_id_hash": hash_token(stockbot_session)},
-            )
-
-    _clear_auth_cookies(response)
+    if sid and (data := await SessionService(redis).get_session(sid, extend_ttl=False)):
+        if not crypto.verify_csrf_token(data.get("csrf_token", ""), csrf or ""):
+            raise http_error(403, "AUTH_CSRF_FAILED", "CSRF 校验失败")
+        uid = uuid.UUID(data["user_id"]) if data.get("user_id") else None
+        await SessionService(redis).revoke_session(db, sid)
+        await _audit(
+            db, "auth.logout", "SUCCESS", uid, request, {"session_id_hash": crypto.hash_token(sid)}
+        )
+    for key in (settings.session_cookie_name, settings.csrf_cookie_name):
+        response.delete_cookie(key=key, path="/", domain=settings.cookie_domain)
     return {"message": "已成功退出登录"}
 
 
-@router.get(
-    "/session",
-    response_model=UserOut,
-    summary="Get current logged in user profile and permissions from session",
-)
-@router.get(
-    "/me",
-    response_model=UserOut,
-    summary="Alias for /auth/session",
-)
-async def get_current_session_user(
-    stockbot_session: str | None = Cookie(default=None),
-    db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
-) -> UserOut:
-    """Resolve current active session and fetch user profile with latest roles and permissions."""
-    session_id = stockbot_session
-    if not session_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "AUTH_UNAUTHORIZED", "message": "未登录或会话已过期"},
-        )
-
-    session_service = SessionService(redis)
-    session_data = await session_service.get_session(session_id, extend_ttl=True)
-    if not session_data or not session_data.get("user_id"):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "AUTH_UNAUTHORIZED", "message": "未登录或会话已过期"},
-        )
-
-    user_id = uuid.UUID(session_data["user_id"])
-    auth_service = AuthService(redis)
-    return await auth_service.get_user_profile(db, user_id)
+@router.get("/session", response_model=sc.UserOut)
+@router.get("/me", response_model=sc.UserOut)
+async def get_current_session_user(user: SessionUserDep, db: DbDep) -> sc.UserOut:
+    roles, perms = await svc.get_user_roles_and_permissions(db, user.id)
+    return svc.build_user_out(user, roles, perms)
 
 
-@router.get(
-    "/csrf",
-    response_model=CsrfResponse,
-    summary="Get or refresh CSRF token",
-)
+@router.get("/csrf", response_model=sc.CsrfResponse)
 async def get_csrf_token(
-    response: Response,
-    stockbot_session: str | None = Cookie(default=None),
-    redis: Redis = Depends(get_redis),
-) -> CsrfResponse:
-    """Retrieve or generate CSRF token for the session."""
-    session_id = stockbot_session
-    csrf_token: str
-
-    if session_id:
-        session_service = SessionService(redis)
-        session_data = await session_service.get_session(session_id, extend_ttl=True)
-        if session_data and session_data.get("csrf_token"):
-            csrf_token = session_data["csrf_token"]
-        else:
-            csrf_token = generate_csrf_token()
-    else:
-        csrf_token = generate_csrf_token()
-
-    # Set non-HttpOnly CSRF cookie
-    response.set_cookie(
-        key=settings.csrf_cookie_name,
-        value=csrf_token,
-        max_age=settings.session_ttl,
-        expires=settings.session_ttl,
-        path="/",
-        domain=settings.cookie_domain,
-        secure=settings.cookie_secure,
-        httponly=False,
-        samesite=settings.cookie_samesite,
-    )
-
-    return CsrfResponse(csrf_token=csrf_token)
+    response: Response, redis: RedisDep, sid: SessionCookie = None
+) -> sc.CsrfResponse:
+    data = await SessionService(redis).get_session(sid, extend_ttl=True) if sid else None
+    csrf = (data or {}).get("csrf_token") or crypto.generate_csrf_token()
+    _set_cookie(response, settings.csrf_cookie_name, csrf, settings.session_ttl, httponly=False)
+    return sc.CsrfResponse(csrf_token=csrf)
 
 
-@router.get(
-    "/sessions",
-    response_model=list[SessionOut],
-    summary="List active sessions for current user",
-)
+@router.get("/sessions", response_model=list[sc.SessionOut])
 async def list_active_sessions(
-    user: AuthUser = Depends(get_session_user),
-    stockbot_session: str | None = Cookie(default=None),
-    db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
-) -> list[SessionOut]:
-    """List all active login sessions for the currently authenticated user."""
-    sessions = await SessionService(redis).list_user_sessions(
-        db=db,
-        user_id=user.id,
-        current_session_id=stockbot_session,
-    )
-    return [SessionOut(**s) for s in sessions]
+    user: SessionUserDep, db: DbDep, redis: RedisDep, sid: SessionCookie = None
+) -> list[sc.SessionOut]:
+    return await SessionService(redis).list_user_sessions(db, user.id, sid)
 
 
-@router.delete(
-    "/sessions/{target_session_id}",
-    summary="Revoke a specific session",
-)
+@router.delete("/sessions/{target_session_id}")
 async def revoke_session_by_id(
-    target_session_id: str,
-    user: AuthUser = Depends(get_session_user),
-    stockbot_session: str | None = Cookie(default=None),
-    db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
+    target_session_id: str, user: SessionUserDep, db: DbDep, redis: RedisDep
 ) -> dict[str, str]:
-    """Revoke a specific user session (kick out device)."""
-    session_service = SessionService(redis)
-    target_data = await session_service.get_session(target_session_id, extend_ttl=False)
-    if target_data and target_data.get("user_id") != str(user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "AUTH_FORBIDDEN", "message": "无权操作其他用户的会话"},
-        )
-
-    await session_service.revoke_session(db, target_session_id)
+    ssvc = SessionService(redis)
+    target = await ssvc.get_session(target_session_id, extend_ttl=False)
+    if target and target.get("user_id") != str(user.id):
+        raise http_error(403, "AUTH_FORBIDDEN", "无权操作其他用户的会话")
+    await ssvc.revoke_session(db, target_session_id)
     return {"message": "会话已成功撤销"}
 
 
-@router.patch(
-    "/profile",
-    response_model=UserOut,
-    summary="Update own profile (username / email / display name)",
-)
+@router.patch("/profile", response_model=sc.UserOut)
 async def update_profile(
-    req: UpdateProfileRequest,
+    req: sc.UpdateProfileRequest,
     request: Request,
-    user: AuthUser = Depends(get_session_user),
-    stockbot_session: str | None = Cookie(default=None),
-    x_csrf_token: str | None = Header(default=None, alias="X-CSRF-Token"),
-    db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
-    x_request_id: str | None = Header(default=None, alias="X-Request-Id"),
-) -> UserOut:
-    """Self-service profile edit.
-
-    Authentication runs first (``get_session_user``), so an anonymous caller
-    gets 401 rather than a misleading CSRF 403; the forced-password-change gate
-    also applies here — a temp-password session must fix its password before
-    touching the profile. CSRF is then enforced explicitly (route-level
-    dependencies would run before authentication).
-    """
-    await verify_session_csrf(
-        request, redis, stockbot_session=stockbot_session, x_csrf_token=x_csrf_token
-    )
-    ip, _ = _extract_client_meta(request)
-    auth_service = AuthService(redis)
-    updated = await auth_service.update_profile(
-        db,
-        user.id,
-        username=req.username,
-        email=req.email,
-        display_name=req.display_name,
-        ip_address=ip,
-        trace_id=_extract_trace_id(request, x_request_id),
-    )
-    # Keep the session snapshot (and therefore assertion claims) in step.
-    if stockbot_session and updated.username != user.username:
-        await SessionService(redis).update_session_username(stockbot_session, updated.username)
-    return await auth_service.get_user_profile(db, updated.id)
-
-
-@router.post(
-    "/change-password",
-    summary="Change own password (clears the forced temp-password gate)",
-    dependencies=[Depends(verify_session_csrf)],
-)
-async def change_password(
-    req: ChangePasswordRequest,
-    request: Request,
-    response: Response,
-    stockbot_session: str | None = Cookie(default=None),
-    db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
-    x_request_id: str | None = Header(default=None, alias="X-Request-Id"),
-) -> dict[str, str]:
-    """Verify current password, set the new one, clear the temp gate, kick other devices.
-
-    The caller's own session survives (they just proved who they are); every
-    other session of the user is revoked.
-    """
-
-    if not stockbot_session:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "AUTH_UNAUTHORIZED", "message": "未登录或会话已过期"},
-        )
-    session_service = SessionService(redis)
-    session_data = await session_service.get_session(stockbot_session, extend_ttl=True)
-    if not session_data or not session_data.get("user_id"):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "AUTH_UNAUTHORIZED", "message": "未登录或会话已过期"},
-        )
-    user_id = uuid.UUID(session_data["user_id"])
-
-    user = await load_user(db, user_id)
-    pwd_credential = next((c for c in user.credentials if c.auth_type == "password"), None)
-    if not pwd_credential or not pwd_credential.password_hash:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "AUTH_INVALID_CREDENTIALS", "message": "未设置密码认证凭证"},
-        )
-
-    is_valid, _ = verify_and_update_password(req.current_password, pwd_credential.password_hash)
-    if not is_valid:
-        ip, ua = _extract_client_meta(request)
-        await record_audit_event(
-            db,
-            event_type="auth.user.password.change_failed",
-            status="FAILED",
-            user_id=user_id,
-            ip_address=ip,
-            user_agent=ua,
-            trace_id=_extract_trace_id(request, x_request_id),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "AUTH_INVALID_CREDENTIALS", "message": "当前密码不正确"},
-        )
-
-    now_dt = datetime.now(UTC)
-    pwd_credential.password_hash = hash_password(req.new_password)
-    pwd_credential.password_updated_at = now_dt
-    pwd_credential.must_change_password = False
-    pwd_credential.temp_password_expires_at = None
-    user.failed_attempts = 0
-    user.locked_until = None
+    user: SessionUserDep,
+    db: DbDep,
+    redis: RedisDep,
+    sid: SessionCookie = None,
+    csrf: CsrfHeader = None,
+) -> sc.UserOut:
+    await verify_session_csrf(request, redis, sid=sid, csrf=csrf)
+    before = {"username": user.username, "email": user.email, "display_name": user.display_name}
+    new_u = req.username if req.username is not None else user.username
+    new_e = str(req.email) if req.email is not None else user.email
+    if new_u != user.username or new_e != user.email:
+        await svc.ensure_unique_identity(db, new_u, new_e, exclude_user_id=user.id)
+    user.username, user.email = new_u, new_e
+    if req.display_name is not None:
+        user.display_name = req.display_name or None
     await db.commit()
 
-    # Keep this session, revoke every other device.
-    await session_service.revoke_all_user_sessions(db, user_id, keep_session_id=stockbot_session)
-    # Refresh session flags so the gate lifts immediately for this session.
-    await session_service.flag_session_must_change_password(stockbot_session, False)
-
-    ip, ua = _extract_client_meta(request)
-    await record_audit_event(
+    after = {"username": user.username, "email": user.email, "display_name": user.display_name}
+    await _audit(
         db,
-        event_type="auth.user.password.changed",
-        status="SUCCESS",
-        user_id=user_id,
-        ip_address=ip,
-        user_agent=ua,
-        trace_id=_extract_trace_id(request, x_request_id),
-        payload={"self_service": True},
+        "auth.user.profile.updated",
+        "SUCCESS",
+        user.id,
+        request,
+        {"before": before, "after": after},
+    )
+    if sid and user.username != before["username"]:
+        await SessionService(redis).set_field(sid, "username", user.username)
+    roles, perms = await svc.get_user_roles_and_permissions(db, user.id)
+    return svc.build_user_out(user, roles, perms)
+
+
+@router.post("/change-password", dependencies=[Depends(verify_session_csrf)])
+async def change_password(
+    req: sc.ChangePasswordRequest,
+    request: Request,
+    user: SessionUserDep,
+    db: DbDep,
+    redis: RedisDep,
+    sid: SessionCookie = None,
+) -> dict[str, str]:
+    cred = password_credential(user)
+    if not cred or not cred.password_hash:
+        raise http_error(401, "AUTH_INVALID_CREDENTIALS", "未设置密码认证凭证")
+    if not crypto.verify_password(req.current_password, cred.password_hash):
+        await _audit(db, "auth.user.password.change_failed", "FAILED", user.id, request)
+        raise http_error(401, "AUTH_INVALID_CREDENTIALS", "当前密码不正确")
+
+    cred.password_hash = crypto.hash_password(req.new_password)
+    cred.password_updated_at = datetime.now(UTC)
+    cred.must_change_password, cred.temp_password_expires_at = False, None
+    user.failed_attempts, user.locked_until = 0, None
+    await db.commit()
+
+    ssvc = SessionService(redis)
+    await ssvc.revoke_all_user_sessions(db, user.id, keep_session_id=sid)
+    if sid:
+        await ssvc.set_field(sid, "must_change_password", "False")
+    await _audit(
+        db, "auth.user.password.changed", "SUCCESS", user.id, request, {"self_service": True}
     )
     return {"message": "密码已修改，其他设备已退出登录"}

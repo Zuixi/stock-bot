@@ -209,8 +209,6 @@ alter table industry_metrics
 - 数据契约（2026-10-16 增补）：两所**单位归一为万股**（沪原生股、深原生万股），且断言换算系数写死在取数层
 - 门禁（2026-10-16 增补）：官方类目采集必须**断言过滤生效**（实测巨潮传无效 `category` 会**静默退化为全量**，
   见 附.11.2 #5）；新增取数路径须有"窗口生效"的反例测试
-- 门禁（2026-10-16 增补）：`uv run --project backend python backend/scripts/spike_official_sources.py` 全绿
-  （证据可复现，Ruling 51）
 
 ---
 

@@ -1,12 +1,3 @@
-/* 内容列表（`/news` 公告 Tab 等）。
- *
- * 口径：
- * - 颜色只走全局令牌（`--text-primary` / `--text-secondary` / `--border` /
- *   `--bg-panel` / `--hover`），不写 hex —— `scripts/check-design-tokens.mjs`
- *   会拦死未定义的 `var(--x)`，也会拦"看起来该存在"的别名；
- * - 行是横向 flex，窄屏换行（标题与按钮各自独占一行），不做横向滚动；
- * - 数字走全局 `.num`（等宽 + tabular-nums），不在组件里重复声明字体。 */
-
 .content-list {
   display: flex;
   flex-direction: column;
@@ -24,19 +15,12 @@
   border-top: 1px solid var(--border);
   background: var(--bg-panel);
 }
+.content-list__row:first-child { border-top: none; }
+.content-list__row:hover { background: var(--hover); }
+.content-list__row--ineffective { opacity: 0.88; }
 
-.content-list__row:first-child {
-  border-top: none;
-}
-
-.content-list__row:hover {
-  background: var(--hover);
-}
-
-.content-list__main {
-  flex: 1 1 320px;
-  min-width: 0;
-}
+.content-list__main { flex: 1 1 320px; min-width: 0; }
+.content-list__actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
 
 .content-list__title {
   display: inline-block;
@@ -46,36 +30,28 @@
   text-decoration: none;
   overflow-wrap: anywhere;
 }
+.content-list__title:hover { color: var(--accent); text-decoration: underline; }
 
-.content-list__title:hover {
-  color: var(--accent);
-  text-decoration: underline;
-}
-
-.content-list__meta {
+.content-list__meta,
+.content-list__toolbar,
+.content-list__report-reasons {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
-  margin-top: 4px;
-  font-size: 12.5px;
   color: var(--text-secondary);
 }
+.content-list__meta { gap: 4px 10px; margin-top: 4px; font-size: 12.5px; }
+.content-list__toolbar { gap: 4px 8px; padding: 4px 8px 8px; font-size: 12.5px; }
+.content-list__report-reasons { gap: 4px 8px; margin: 6px 0 0; font-size: 12px; }
 
-.content-list__publisher {
-  color: var(--text-secondary);
-}
+.content-list__publisher,
+.content-list__time,
+.content-list__metric-label,
+.content-list__metric-period,
+.content-list__toolbar-hint { color: var(--text-secondary); }
+.content-list__toolbar-hint { font-size: 12px; }
+.content-list__tag { margin-inline-end: 0; font-size: 12px; }
 
-.content-list__time {
-  color: var(--text-secondary);
-}
-
-.content-list__tag {
-  margin-inline-end: 0;
-  font-size: 12px;
-}
-
-/* 指标缺失原因：诊断信息，允许机器语言，弱化到次要色 */
 .content-list__missing {
   margin: 4px 0 0;
   font-size: 12px;
@@ -83,104 +59,12 @@
   overflow-wrap: anywhere;
 }
 
-.content-list__metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  margin: 6px 0 0;
-}
-
-.content-list__metric {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 12.5px;
-}
-
-.content-list__metric-label {
-  color: var(--text-secondary);
-}
-
-.content-list__metric-value {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin: 0;
-  color: var(--text-primary);
-}
-
-.content-list__metric-period {
-  color: var(--text-secondary);
-}
-
-.content-list__metric-num {
-  color: var(--text-primary);
-}
-
-.content-list__actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-}
-
-@media (max-width: 640px) {
-  .content-list__row {
-    flex-direction: column;
-  }
-
-  .content-list__main {
-    flex-basis: auto;
-    width: 100%;
-  }
-
-  .content-list__actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
-}
-
-/* 研报 Tab：默认隐藏自动判定无效的条目，开关在列表上方（不抢标题）。 */
-.content-list__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  padding: 4px 8px 8px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
-.content-list__toolbar-hint {
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.content-list__row--ineffective {
-  opacity: 0.88;
-}
-
-.content-list__report-reasons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.content-list__metrics--report {
-  gap: 4px 24px;
-}
-
-/* EPS/PE 三年预测：同一指标内按 period 横排，窄屏自然换行。 */
-.content-list__forecast {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  margin-inline-end: 10px;
-}
+.content-list__metrics { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 6px 0 0; }
+.content-list__metrics--report { gap: 4px 24px; }
+.content-list__metric { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; }
+.content-list__metric-value { display: flex; align-items: baseline; gap: 6px; margin: 0; color: var(--text-primary); }
+.content-list__metric-num { color: var(--text-primary); }
+.content-list__forecast { display: inline-flex; align-items: baseline; gap: 4px; margin-inline-end: 10px; }
 
 .content-list__core-view {
   margin: 6px 0 0;
@@ -188,4 +72,10 @@
   line-height: 1.6;
   color: var(--text-primary);
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .content-list__row { flex-direction: column; }
+  .content-list__main { flex-basis: auto; width: 100%; }
+  .content-list__actions { width: 100%; justify-content: flex-end; }
 }

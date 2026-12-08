@@ -12,44 +12,20 @@ export interface AuthState {
   clearAuth: () => void;
 }
 
+const hasAny = (user: UserProfile | null, key: "roles" | "permissions", req: string | string[]) => {
+  if (!user) return false;
+  if (user.is_superuser) return true;
+  const list = user[key];
+  return (Array.isArray(req) ? req : [req]).some((item) => list?.includes(item));
+};
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   isAuthenticated: false,
   isAuthReady: false,
-
-  setUser: (user) => {
-    set({
-      user,
-      isAuthenticated: !!user,
-      isAuthReady: true,
-    });
-  },
-
-  setAuthReady: (ready) => {
-    set({ isAuthReady: ready });
-  },
-
-  hasRole: (role) => {
-    const { user } = get();
-    if (!user) return false;
-    if (user.is_superuser) return true;
-    const requiredRoles = Array.isArray(role) ? role : [role];
-    return requiredRoles.some((r) => user.roles?.includes(r));
-  },
-
-  hasPermission: (perm) => {
-    const { user } = get();
-    if (!user) return false;
-    if (user.is_superuser) return true;
-    const requiredPerms = Array.isArray(perm) ? perm : [perm];
-    return requiredPerms.some((p) => user.permissions?.includes(p));
-  },
-
-  clearAuth: () => {
-    set({
-      user: null,
-      isAuthenticated: false,
-      isAuthReady: true,
-    });
-  },
+  setUser: (user) => set({ user, isAuthenticated: !!user, isAuthReady: true }),
+  setAuthReady: (ready) => set({ isAuthReady: ready }),
+  hasRole: (role) => hasAny(get().user, "roles", role),
+  hasPermission: (perm) => hasAny(get().user, "permissions", perm),
+  clearAuth: () => set({ user: null, isAuthenticated: false, isAuthReady: true }),
 }));

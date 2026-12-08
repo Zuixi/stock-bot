@@ -1,85 +1,59 @@
-"""Daily basic service: fetch fundamental indicators with caching."""
+"""每日基本面指标（daily_basic）历史与最新快照查询服务。"""
 
-import logging
-from datetime import date
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from __future__ import annotations
 
 from app.core.redis import CacheClient
 from app.repositories import daily_basic_repo, stock_repo
-from app.schemas.daily_basic import (
-    DailyBasicLatestOut,
-    DailyBasicListResponse,
-    DailyBasicOut,
-)
+from app.schemas import daily_basic as dbs
+from app.services.universe_ingest import AnyDict, OptDate, Sess, cached_model
 
-logger = logging.getLogger(__name__)
+_FLOAT_FIELDS = (
+    "pe pe_ttm pb ps ps_ttm total_mv circ_mv turnover_rate volume_ratio "
+    "dv_ratio dv_ttm total_share float_share"
+).split()
 
 
 async def get_daily_basic_history(
-    db: AsyncSession,
+    db: Sess,
     cache: CacheClient,
     exchange: str,
     symbol: str,
-    start_date: date | None = None,
-    end_date: date | None = None,
-) -> DailyBasicListResponse | None:
-    stock = await stock_repo.get_stock_by_symbol(db, exchange, symbol)
-    if stock is None:
+    start_date: OptDate = None,
+    end_date: OptDate = None,
+) -> dbs.DailyBasicListResponse | None:
+    if (stock := await stock_repo.get_stock_by_symbol(db, exchange, symbol)) is None:
         return None
+    s, e = (
+        (start_date.isoformat() if start_date else "all"),
+        (end_date.isoformat() if end_date else "all"),
+    )
 
-    start_str = start_date.isoformat() if start_date else "all"
-    end_str = end_date.isoformat() if end_date else "all"
-    cache_key = f"daily_basic:history:{exchange}:{symbol}:{start_str}:{end_str}"
-    cached = await cache.get(cache_key)
-    if cached:
-        return DailyBasicListResponse(**cached)
+    async def _load() -> dbs.DailyBasicListResponse:
+        rows = await daily_basic_repo.get_daily_basic(db, stock.id, start_date, end_date)
+        data = [dbs.DailyBasicOut.model_validate(r) for r in rows]
+        return dbs.DailyBasicListResponse(
+            symbol=symbol, name=stock.name, exchange=exchange, data=data
+        )
 
-    rows = await daily_basic_repo.get_daily_basic(db, stock.id, start_date, end_date)
-    data = [DailyBasicOut.model_validate(r) for r in rows]
-    response = DailyBasicListResponse(symbol=symbol, name=stock.name, exchange=exchange, data=data)
-    await cache.set(cache_key, response.model_dump(mode="json"), ttl=600)
-    return response
+    key = f"daily_basic:history:{exchange}:{symbol}:{s}:{e}"
+    return await cached_model(cache, key, 600, dbs.DailyBasicListResponse, _load)
 
 
 async def get_latest_daily_basic(
-    db: AsyncSession,
-    cache: CacheClient,
-    exchange: str,
-    symbol: str,
-) -> DailyBasicLatestOut | None:
-    stock = await stock_repo.get_stock_by_symbol(db, exchange, symbol)
-    if stock is None:
+    db: Sess, cache: CacheClient, exchange: str, symbol: str
+) -> dbs.DailyBasicLatestOut | None:
+    if (stock := await stock_repo.get_stock_by_symbol(db, exchange, symbol)) is None:
         return None
 
-    cache_key = f"daily_basic:latest:{exchange}:{symbol}"
-    cached = await cache.get(cache_key)
-    if cached:
-        return DailyBasicLatestOut(**cached)
+    async def _load() -> dbs.DailyBasicLatestOut | None:
+        if (r := await daily_basic_repo.get_latest_daily_basic(db, stock.id)) is None:
+            return None
+        vals = {f: (float(v) if (v := getattr(r, f)) else None) for f in _FLOAT_FIELDS}
+        hdr: AnyDict = {"symbol": symbol, "name": stock.name, "exchange": exchange}
+        return dbs.DailyBasicLatestOut(
+            **hdr, trade_date=r.trade_date, updated_at=r.created_at, **vals
+        )
 
-    row = await daily_basic_repo.get_latest_daily_basic(db, stock.id)
-    if row is None:
-        return None
-
-    out = DailyBasicLatestOut(
-        symbol=symbol,
-        name=stock.name,
-        exchange=exchange,
-        trade_date=row.trade_date,
-        pe=float(row.pe) if row.pe else None,
-        pe_ttm=float(row.pe_ttm) if row.pe_ttm else None,
-        pb=float(row.pb) if row.pb else None,
-        ps=float(row.ps) if row.ps else None,
-        ps_ttm=float(row.ps_ttm) if row.ps_ttm else None,
-        total_mv=float(row.total_mv) if row.total_mv else None,
-        circ_mv=float(row.circ_mv) if row.circ_mv else None,
-        turnover_rate=float(row.turnover_rate) if row.turnover_rate else None,
-        volume_ratio=float(row.volume_ratio) if row.volume_ratio else None,
-        dv_ratio=float(row.dv_ratio) if row.dv_ratio else None,
-        dv_ttm=float(row.dv_ttm) if row.dv_ttm else None,
-        total_share=float(row.total_share) if row.total_share else None,
-        float_share=float(row.float_share) if row.float_share else None,
-        updated_at=row.created_at,
+    return await cached_model(
+        cache, f"daily_basic:latest:{exchange}:{symbol}", 600, dbs.DailyBasicLatestOut, _load
     )
-    await cache.set(cache_key, out.model_dump(mode="json"), ttl=600)
-    return out
