@@ -1,5 +1,6 @@
 """FastAPI dependencies: DB session, Redis cache, auth guards, and shared query aliases."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import date
 from typing import Annotated, Any, Literal
@@ -59,3 +60,22 @@ def require_roles(*roles: str) -> Any:
 
 def require_permissions(*permissions: str) -> Any:
     return _guard("has_permission", "permission", permissions)
+
+
+_CONCURRENCY_SEMAPHORES: dict[str, asyncio.Semaphore] = {}
+
+
+def limit_concurrency(name: str, max_concurrent: int = 2) -> Any:
+    """Return a FastAPI Depends() that caps concurrent executions under `name`."""
+    if max_concurrent < 1:
+        raise ValueError("max_concurrent must be >= 1")
+    sem = _CONCURRENCY_SEMAPHORES.get(name)
+    if sem is None:
+        sem = asyncio.Semaphore(max_concurrent)
+        _CONCURRENCY_SEMAPHORES[name] = sem
+
+    async def _acquire() -> AsyncGenerator[None, None]:
+        async with sem:
+            yield
+
+    return Depends(_acquire)

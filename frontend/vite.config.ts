@@ -3,14 +3,16 @@ import react from "@vitejs/plugin-react";
 import path from "path";
 
 function getPackageName(id: string): string | null {
-  const idx = id.lastIndexOf("node_modules/");
+  const normalized = id.replace(/\\/g, "/");
+  const marker = "/node_modules/";
+  const idx = normalized.lastIndexOf(marker);
   if (idx === -1) return null;
-  const rest = id.slice(idx + "node_modules/".length);
-  if (rest.startsWith("@")) {
-    const parts = rest.split("/");
-    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
+  const rest = normalized.slice(idx + marker.length);
+  const parts = rest.split("/");
+  if (parts[0]?.startsWith("@") && parts.length >= 2) {
+    return `${parts[0]}/${parts[1]}`;
   }
-  return rest.split("/")[0] || null;
+  return parts[0] || null;
 }
 
 export default defineConfig({
@@ -35,16 +37,18 @@ export default defineConfig({
           ) {
             return "vendor-react";
           }
+          if (pkg === "echarts" || pkg === "zrender" || pkg === "echarts-for-react") {
+            return "vendor-echarts";
+          }
           if (
             pkg === "antd" ||
-            pkg === "@ant-design/icons" ||
-            pkg === "@ant-design/icons-svg" ||
+            pkg.startsWith("@ant-design/") ||
             pkg.startsWith("rc-") ||
             pkg.startsWith("@rc-component/")
           ) {
             return "vendor-antd";
           }
-          if (pkg === "@tanstack/react-query" || pkg === "zustand") {
+          if (pkg.startsWith("@tanstack/") || pkg === "zustand") {
             return "vendor-query";
           }
           return undefined;

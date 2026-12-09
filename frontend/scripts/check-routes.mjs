@@ -38,7 +38,7 @@ const NEW_S1_ROUTES = [
   "/news/dragon-tiger", "/news/block-trades",
   "/risk/positions", "/risk/portfolio", "/risk/systemic", "/risk/rules",
 ];
-const PLACEHOLDER_CONTRACT = ["/macro", "/valuegraph", "/strategy", "/trade", "/search"];
+const PLACEHOLDER_CONTRACT = ["/macro", "/valuegraph", "/trade", "/search"];
 const ALLOWED_EXTRA = [
   ...NAV_ROOTS.map((n) => n.path),
   "/market/index/:tsCode", "/company/:symbol", "/industry/:industryKey", "/me", "/search", "/market/industry", "",
@@ -138,6 +138,7 @@ check(
 check(!placeholderPaths.includes("/market/heatmap"), "`/market/heatmap` 已摘占位标志（S1.5 真热力图已落地，不得退回占位冒充「规划中」）", "`/market/heatmap` 仍是占位路由 —— S1.5 已兑现真实现，退回占位 = 功能性回退");
 check(!placeholderPaths.includes("/news"), "`/news` 已摘占位标志（Wave 2 Plan 1 公告 Tab 已落地，不得退回占位）", "`/news` 仍是占位路由 —— Wave 2 Plan 1 已交付公告 Tab，退回占位 = 功能性回退");
 check(!placeholderPaths.includes("/company"), "`/company` 已摘占位标志（公司分析覆盖池与排雷筛选已落地，不得退回占位）", "`/company` 仍是占位路由 —— Phase 1 覆盖池已交付，退回占位 = 功能性回退");
+check(!placeholderPaths.includes("/strategy"), "`/strategy` 已摘占位标志（策略引擎工作台与回测诊断已落地，不得退回占位）", "`/strategy` 仍是占位路由 —— 策略引擎已交付，退回占位 = 功能性回退");
 check(!placeholderPaths.includes("/risk"), "`/risk` 已摘占位标志（风险管理工作台已落地，不得退回占位）", "`/risk` 仍是占位路由 —— 风险管理工作台已交付，退回占位 = 功能性回退");
 
 const placeholderTargets = [...routeRedirects.entries()].filter(([, to]) => placeholderPaths.includes(to.split("?")[0]));

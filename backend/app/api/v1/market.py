@@ -8,7 +8,7 @@ from typing import Any, TypeVar, cast
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 
 from app.api._routes import bind_get, mount_gets
-from app.api.deps import CacheDep, DateQ, DbDep, Lim100, PageSz, require_permissions
+from app.api.deps import CacheDep, DateQ, Lim100, PageSz, ReadDbDep, require_permissions
 from app.core.exceptions import not_found_response
 from app.repositories import sse_index_repo
 from app.schemas import (
@@ -64,14 +64,14 @@ async def _drill(coro: Awaitable[_T]) -> _T:
 
 @router.get("/rankings", response_model=ranking.RankingResponseOut)
 async def get_rankings(
-    cache: CacheDep, db: DbDep, type: ranking.RankingType = "gainers", limit: Lim100 = 20
+    cache: CacheDep, db: ReadDbDep, type: ranking.RankingType = "gainers", limit: Lim100 = 20
 ) -> ranking.RankingResponseOut:
     return await ms.get_rankings(db, cache, type, limit)
 
 
 @router.get("/rankings/boards/{key}", response_model=ranking_board.RankingBoardResponseOut)
 async def get_ranking_board(
-    key: str, cache: CacheDep, db: DbDep, limit: Lim100 = 100
+    key: str, cache: CacheDep, db: ReadDbDep, limit: Lim100 = 100
 ) -> ranking_board.RankingBoardResponseOut:
     try:
         return await rbs.get_ranking_board(db, cache, key, limit)
@@ -105,14 +105,14 @@ async def get_index_kline(
 
 
 @router.get("/sw-industry/options", response_model=list[dict])
-async def get_sw_industry_options(db: DbDep, level: int = Query(ge=2, le=3)) -> list[dict]:
+async def get_sw_industry_options(db: ReadDbDep, level: int = Query(ge=2, le=3)) -> list[dict]:
     return await sts.list_sw_options(db, level)
 
 
 @router.get("/sw-industry/drill/levels/{level}", response_model=sw_drilldown.MarketIndustryLevelOut)
 async def get_sw_drill_levels(
     level: int,
-    db: DbDep,
+    db: ReadDbDep,
     cache: CacheDep,
     level1_code: str = "",
     level2_code: str = "",
@@ -133,7 +133,7 @@ async def get_sw_drill_levels(
 
 @router.get("/sw-industry/drill/metrics", response_model=sw_drilldown.MarketIndustryQuoteOut)
 async def get_sw_drill_metrics(
-    db: DbDep,
+    db: ReadDbDep,
     cache: CacheDep,
     level1_code: str = Query(...),
     level2_code: str = "",
@@ -154,7 +154,7 @@ async def get_sw_drill_metrics(
 
 @router.get("/sw-industry/drill/members", response_model=sw_drilldown.MarketIndustryMembersOut)
 async def get_sw_drill_members(
-    db: DbDep,
+    db: ReadDbDep,
     cache: CacheDep,
     level1_code: str = Query(...),
     level2_code: str = Query(...),
@@ -194,13 +194,13 @@ def _reg_sw(enr: bool) -> None:
     mdl: Any = list[stock.StockEnrichedOut] if enr else list[stock.StockOut]
     fn = "get_stocks_enriched_by_symbols" if enr else "list_stocks_by_symbols"
 
-    async def _l1(level1_code: str, db: DbDep) -> Any:
+    async def _l1(level1_code: str, db: ReadDbDep) -> Any:
         return await getattr(ms, fn)(db, await _sw_symbols(level1_code))
 
-    async def _l2(level1_code: str, level2_code: str, db: DbDep) -> Any:
+    async def _l2(level1_code: str, level2_code: str, db: ReadDbDep) -> Any:
         return await getattr(ms, fn)(db, await _sw_symbols(level1_code, level2_code))
 
-    async def _l3(level1_code: str, level2_code: str, level3_code: str, db: DbDep) -> Any:
+    async def _l3(level1_code: str, level2_code: str, level3_code: str, db: ReadDbDep) -> Any:
         return await getattr(ms, fn)(db, await _sw_symbols(level1_code, level2_code, level3_code))
 
     p = "/sw-industry/{level1_code}"
@@ -218,7 +218,9 @@ _reg_sw(True)
 
 
 @router.get("/sse-snapshots/latest", response_model=list[sse_index.SseSnapshotOut])
-async def get_sse_latest_snapshots(db: DbDep, cache: CacheDep) -> list[sse_index.SseSnapshotOut]:
+async def get_sse_latest_snapshots(
+    db: ReadDbDep, cache: CacheDep
+) -> list[sse_index.SseSnapshotOut]:
     key = "market:sse-snapshots:latest"
     if (cached := await cache.get(key)) is not None:
         return cast(list[sse_index.SseSnapshotOut], cached)
@@ -231,7 +233,7 @@ async def get_sse_latest_snapshots(db: DbDep, cache: CacheDep) -> list[sse_index
 
 @router.get("/sse-snapshots/{code}/intraday", response_model=sse_index.SseIntradayResponse)
 async def get_sse_intraday(
-    code: str, db: DbDep, cache: CacheDep, trade_date: DateQ = None
+    code: str, db: ReadDbDep, cache: CacheDep, trade_date: DateQ = None
 ) -> sse_index.SseIntradayResponse:
     day = trade_date or date.today()
     key = f"market:sse-intraday:{code}:{day}"

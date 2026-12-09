@@ -71,7 +71,7 @@ export const ROUTES: AppRoute[] = [
   { key: "news-block-trades", path: "/news/block-trades", kind: "page", component: "NewsPage", requiresAuth: true, parent: "main" },
   { key: "macro", path: "/macro", kind: "page", component: "MacroPage", isPlaceholder: true, parent: "main" },
   { key: "valuegraph", path: "/valuegraph", kind: "page", component: "ValueGraphPage", isPlaceholder: true, parent: "main" },
-  { key: "strategy", path: "/strategy", kind: "page", component: "StrategyPage", isPlaceholder: true, parent: "main" },
+  { key: "strategy", path: "/strategy", kind: "page", component: "StrategyPage", parent: "main" },
   { key: "risk", path: "/risk", kind: "page", component: "RiskPage", requiresAuth: true, parent: "main" },
   { key: "risk-positions", path: "/risk/positions", kind: "page", component: "RiskPage", requiresAuth: true, parent: "main" },
   { key: "risk-portfolio", path: "/risk/portfolio", kind: "page", component: "RiskPage", requiresAuth: true, parent: "main" },

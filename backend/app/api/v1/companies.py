@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.api.deps import CacheDep, DbDep
+from app.api.deps import CacheDep, DbDep, ReadDbDep, limit_concurrency
 from app.schemas import company as sc
 from app.services import company_service as cs
 
@@ -15,7 +15,7 @@ router = APIRouter()
 
 @router.get("/screener", response_model=sc.CompanyScreenerResponseOut)
 async def list_company_screener(
-    db: DbDep,
+    db: ReadDbDep,
     cache: CacheDep,
     keyword: str | None = None,
     sw_l1: str | None = None,
@@ -44,7 +44,7 @@ async def list_company_screener(
 
 @router.get("/compare", response_model=sc.CompanyCompareResponseOut)
 async def compare_companies(
-    db: DbDep,
+    db: ReadDbDep,
     symbols: Annotated[str, Query(description="Comma-separated stock symbols, up to 8")],
 ) -> sc.CompanyCompareResponseOut:
     sym_list = [s.strip() for s in symbols.split(",") if s.strip()]
@@ -52,14 +52,19 @@ async def compare_companies(
 
 
 @router.get("/{symbol}/analysis", response_model=sc.CompanyAnalysisOut)
-async def get_company_analysis(symbol: str, db: DbDep, cache: CacheDep) -> sc.CompanyAnalysisOut:
+async def get_company_analysis(
+    symbol: str, db: ReadDbDep, cache: CacheDep
+) -> sc.CompanyAnalysisOut:
     try:
         return await cs.get_company_analysis(db, cache, symbol)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
 
 
-@router.post("/{symbol}/sync-dossier")
+@router.post(
+    "/{symbol}/sync-dossier",
+    dependencies=[limit_concurrency("company_sync_dossier", 2)],
+)
 async def sync_company_dossier(symbol: str, db: DbDep, cache: CacheDep) -> dict[str, object]:
     try:
         return await cs.sync_company_dossier_now(db, cache, symbol)
@@ -70,7 +75,7 @@ async def sync_company_dossier(symbol: str, db: DbDep, cache: CacheDep) -> dict[
 @router.get("/{symbol}/statements", response_model=sc.CompanyStatementsMatrixOut)
 async def get_company_statements(
     symbol: str,
-    db: DbDep,
+    db: ReadDbDep,
     basis: sc.StatementBasis = "q",
     period_count: Annotated[int, Query(ge=1, le=20)] = 8,
 ) -> sc.CompanyStatementsMatrixOut:
