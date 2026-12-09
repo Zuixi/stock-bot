@@ -54,13 +54,30 @@
   color: var(--text-primary);
 }
 
-/* Guarantee collapsed 64px icon rail hides text cleanly without width/overflow leak */
-.module-side-nav .ant-menu-inline-collapsed > .ant-menu-item .nav-tree__label,
-.module-side-nav .ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title .nav-tree__label {
-  display: inline-block;
-  width: 0;
-  opacity: 0;
-  overflow: hidden;
+/* Center icons pixel-perfectly (both X and Y) inside collapsed 64px rail.
+   Without display:flex + hiding the text sibling, AntD's display:block collapsed
+   <li> suffers CSS 2.1 inline-block overflow:hidden baseline drop AND a 4px
+   horizontal offset from calc(50% - icon/2 - margin). */
+.module-side-nav .ant-menu-inline-collapsed > .ant-menu-item,
+.module-side-nav .ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 0 !important;
+}
+
+.module-side-nav .ant-menu-inline-collapsed > .ant-menu-item .ant-menu-item-icon,
+.module-side-nav .ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title .ant-menu-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline: 0;
+  line-height: 1;
+}
+
+.module-side-nav .ant-menu-inline-collapsed > .ant-menu-item .ant-menu-item-icon + span,
+.module-side-nav .ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title .ant-menu-item-icon + span {
+  display: none;
 }
 
 /* Unified <992px horizontal module strip inside MainLayout Content */
