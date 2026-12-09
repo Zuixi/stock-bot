@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EChart } from "@/shared/ui/EChart";
+import { ensureTreemapCharts } from "@/shared/ui/echartsExtra";
 import { useElementWidth } from "@/shared/ui";
 import { useTheme } from "@/app/theme-context";
 import { hexLerp } from "./components/DistributionChart";
@@ -38,6 +39,7 @@ interface Props {
 }
 
 export function HeatmapTreemap({ items, group, area, swNames, conceptNames, height = 560, onSymbolClick, onAggregated }: Props) {
+  ensureTreemapCharts();
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const onAggregatedRef = useRef(onAggregated);

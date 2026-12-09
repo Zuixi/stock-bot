@@ -2,11 +2,54 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 
+function getPackageName(id: string): string | null {
+  const idx = id.lastIndexOf("node_modules/");
+  if (idx === -1) return null;
+  const rest = id.slice(idx + "node_modules/".length);
+  if (rest.startsWith("@")) {
+    const parts = rest.split("/");
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
+  }
+  return rest.split("/")[0] || null;
+}
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const pkg = getPackageName(id);
+          if (!pkg) return undefined;
+          if (
+            pkg === "react" ||
+            pkg === "react-dom" ||
+            pkg === "react-router-dom" ||
+            pkg === "react-router" ||
+            pkg === "scheduler"
+          ) {
+            return "vendor-react";
+          }
+          if (
+            pkg === "antd" ||
+            pkg === "@ant-design/icons" ||
+            pkg === "@ant-design/icons-svg" ||
+            pkg.startsWith("rc-") ||
+            pkg.startsWith("@rc-component/")
+          ) {
+            return "vendor-antd";
+          }
+          if (pkg === "@tanstack/react-query" || pkg === "zustand") {
+            return "vendor-query";
+          }
+          return undefined;
+        },
+      },
     },
   },
   server: {
