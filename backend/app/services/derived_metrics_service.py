@@ -413,6 +413,15 @@ async def converge(
             return ConvergeResult(status="locked").as_dict()
         async with async_session_factory() as session:
             result = await _converge_inner(session, target=target, legs_filter=legs, window=window)
+            if result.status == "ok":
+                try:
+                    from app.core.redis import CacheClient, get_redis_pool
+                    from app.services import sentiment_workbench_service as sw_svc
+
+                    cache = CacheClient(await get_redis_pool())
+                    await sw_svc.prewarm_sentiment_workbench(session, cache)
+                except Exception:  # noqa: BLE001
+                    logger.warning("derived-metrics: sentiment prewarm skipped", exc_info=True)
     finally:
         if conn is not None:
             if got_lock:

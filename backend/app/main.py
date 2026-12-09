@@ -120,6 +120,7 @@ def create_app() -> FastAPI:
             "env": settings.app_env,
             "version": settings.app_version,
             "commit": settings.app_commit,
+            "branch": settings.app_branch,
         }
 
     return app

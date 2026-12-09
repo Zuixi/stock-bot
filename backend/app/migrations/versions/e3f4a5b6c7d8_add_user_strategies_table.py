@@ -1,7 +1,7 @@
 """add user_strategies table
 
 Revision ID: e3f4a5b6c7d8
-Revises: d2e3f4a5b6c7
+Revises: d4e5f6a7b8c9
 Create Date: 2026-12-09
 """
 
@@ -12,7 +12,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 revision: str = "e3f4a5b6c7d8"
-down_revision: str | None = "d2e3f4a5b6c7"
+down_revision: str | None = "d4e5f6a7b8c9"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -1,5 +1,6 @@
 import ReactEChartsCore from "echarts-for-react/lib/core";
-import { echarts } from "@/shared/ui/echartsCore";
+import { echarts } from "../echartsCore";
+import { ensureKlineCharts } from "../echartsExtra";
 import { AimOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Empty, Segmented, Space, Spin, Tooltip as AntTooltip } from "antd";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -30,6 +31,7 @@ export interface KlineChartProps {
 }
 
 export const KlineChart = memo(function KlineChart({ title, queryKey, fetcher, showAdjust = false, eventMarkers, focusRequest }: KlineChartProps) {
+  ensureKlineCharts();
   const { colors } = useTheme();
   const narrow = useIsNarrowViewport();
   const [freq, setFreq] = useState<KlineFreq>("day");

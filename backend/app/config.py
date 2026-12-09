@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     app_port: int = 8000
     app_version: str = "dev"
     app_commit: str = "none"
+    app_branch: str = ""
     database_url: str = "postgresql+asyncpg://stock_user:stock_pass@localhost:5432/stock_bot"
     database_pool_size: int = 10
     database_max_overflow: int = 20

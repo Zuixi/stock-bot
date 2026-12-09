@@ -1,8 +1,20 @@
+import { useState } from "react";
+import { Drawer } from "antd";
 import { formatCnDate } from "@/shared/ui";
-import type { SentimentComposite, SentimentCompositeWithheld } from "../api";
+import { REGIME_STATE_ORDER, type MarketRegime } from "@/shared/api/regime";
+import type { SentimentAnalytics, SentimentComposite, SentimentCompositeWithheld } from "../api";
 import { NOTE_COMPOSITE } from "../moduleTable";
+import { fmtNum, fmtSigned } from "../metricFormat";
 
-const fmtWeight = (v: number | null) => (v == null ? "--" : v.toFixed(2));
+const fmtWeight = (v: number | null) => (v == null ? "--" : fmtNum(v, 2));
+
+const REGIME_VAR: Record<string, string> = {
+  冰点: "var(--regime-cold)",
+  修复: "var(--regime-warming)",
+  中性: "var(--regime-neutral)",
+  亢奋: "var(--regime-hot)",
+  退潮: "var(--regime-cooling)",
+};
 
 function withheldSentence(w: SentimentCompositeWithheld): string {
   const missing = w.missing ?? [];
@@ -10,138 +22,223 @@ function withheldSentence(w: SentimentCompositeWithheld): string {
   const lagged = missing.length - late;
   const kinds = [late > 0 && `${late} 条 T+1 披露`, lagged > 0 && `${lagged} 条源侧滞后`].filter(Boolean);
   const missingText = missing.length > 0 ? `（缺 ${missing.length} 条：${kinds.join("、") || "原因未登记"}）` : "";
-  return `${formatCnDate(w.asOf)} 当日只有 ${w.legCount}/${w.totalLegs} 条腿、生效权重 ${fmtWeight(w.effectiveWeight)}，未达 ${fmtWeight(w.minEffectiveWeight)} 发布阈值${missingText}，故本卡不上屏。`;
+  return `${formatCnDate(w.asOf)} 仅 ${w.legCount}/${w.totalLegs} 条腿、生效权重 ${fmtWeight(w.effectiveWeight)}，未达 ${fmtWeight(w.minEffectiveWeight)} 发布阈值${missingText}，故顺延展示上一齐备日。`;
 }
 
 export interface CompositeHeroProps {
   data?: SentimentComposite | null;
+  analytics?: SentimentAnalytics | null;
+  regime?: MarketRegime | null;
   isLoading: boolean;
   isError: boolean;
 }
 
-export function CompositeHero({ data, isLoading, isError }: CompositeHeroProps) {
+export function CompositeHero({ data, analytics, regime, isLoading, isError }: CompositeHeroProps) {
+  const [auditOpen, setAuditOpen] = useState(false);
+
   const p = data?.percentile ?? null;
   const hasPercentile = p != null;
-  const markerLeft = hasPercentile ? Math.min(99.7, Math.max(0.3, p)) : null;
+  const markerLeft = hasPercentile ? Math.min(99.5, Math.max(0.5, p)) : null;
   const tone = !hasPercentile ? "mid" : p < 10 ? "cold" : p > 90 ? "hot" : "mid";
-  const noPercentileText = data?.insufficientHistory
-    ? "样本不足：不给历史分位（也不在轨道上画标记）"
-    : "当期 value 为 NULL，没有可定位的今日值：不给历史分位、也不在轨道上画标记";
-  const railLabel = hasPercentile
-    ? `0 至 100 历史分位轨道；低于 10 为极冷、高于 90 为极热；当日标记在 ${p.toFixed(1)}`
-    : "0 至 100 历史分位轨道；低于 10 为极冷、高于 90 为极热；当日不给分位标记";
   const legsRegistered = (data?.totalLegs ?? 0) > 0 || (data?.legs.length ?? 0) > 0;
   const stale = data?.stale ?? null;
   const provisional = data?.provisional ?? null;
 
+  const transitionEntries = REGIME_STATE_ORDER
+    .map((st) => ({ state: st, prob: regime?.transition[st] ?? 0 }))
+    .filter((item) => item.prob > 0.001);
+
   return (
     <section className="sent-hero" id="sentiment-module-composite" data-testid="sentiment-hero">
-      <header className="sent-hero__head">
-        <h3 className="sent-hero__title">市场情绪综合指数</h3>
-        <span className="sent-hero__asof num">{data?.asOf ? `数据截至 ${formatCnDate(data.asOf)}` : "无口径日"}</span>
-        {data?.caliberVersion ? <span className="sent-hero__caliber num">口径 {data.caliberVersion}</span> : null}
+      <header className="sent-hero__bar">
+        <div className="sent-hero__title-wrap">
+          <h3 className="sent-hero__title">市场情绪综合指数</h3>
+          <span className="sent-pill num">{data?.asOf ? `截至 ${formatCnDate(data.asOf)}` : "无口径日"}</span>
+          {legsRegistered ? (
+            <span className="sent-pill num" data-testid="sentiment-composite-legs-line">
+              {data?.legCount ?? "--"}/{data?.totalLegs ?? "--"} 成分 · 权重 {fmtWeight(data?.effectiveWeight ?? null)}
+            </span>
+          ) : data ? (
+            <span className="sent-pill sent-pill--warn" data-testid="sentiment-composite-legs-unregistered">
+              未登记参与成分指标
+            </span>
+          ) : null}
+          {stale === true ? (
+            <span className="sent-pill sent-pill--warn num" data-testid="sentiment-composite-stale">
+              滞后 {data?.lagTradingDays ?? "--"} 交易日 · 期望 {data?.expectedAsOf ? formatCnDate(data.expectedAsOf) : "--"}
+            </span>
+          ) : stale === null && data ? (
+            <span className="sent-pill sent-pill--muted" data-testid="sentiment-composite-freshness-unknown">
+              无法判定新鲜度
+            </span>
+          ) : null}
+          {provisional === true ? (
+            <span className="sent-pill sent-pill--accent" data-testid="sentiment-composite-provisional">
+              临时值（缺T+1两融，披露后重算可能变化）
+            </span>
+          ) : provisional === null && data ? (
+            <span className="sent-pill sent-pill--muted" data-testid="sentiment-composite-provisional-unknown">
+              无法判定是否临时值
+            </span>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className="sent-audit-btn"
+          data-testid="sentiment-audit-trigger"
+          onClick={() => setAuditOpen(true)}
+        >
+          口径与数据审计 ⓘ
+        </button>
       </header>
 
       {isLoading ? (
-        <p className="sent-hero__state" data-testid="sentiment-composite-loading">正在读取综合指数…</p>
+        <div className="sent-hero__skeleton" data-testid="sentiment-composite-loading" />
       ) : isError || !data ? (
         <p className="sent-hero__state" data-testid="sentiment-composite-unavailable">
-          综合情绪指数暂不可得：端点 /api/v1/market/sentiment/composite 未就绪或读数失败。本页不显示任何占位数字，
-          下方各模块的指标仍逐条标注口径与数据 vintage。
+          综合情绪指数暂不可得（/api/v1/market/sentiment/composite 读数失败）：本页不显示占位数字。
         </p>
       ) : (
-        <>
-          {stale === true ? (
-            <p className="sent-hero__freshness sent-flag num" data-testid="sentiment-composite-stale">
-              数据滞后 {data.lagTradingDays ?? "--"} 个交易日（日历期望日 {data.expectedAsOf ? formatCnDate(data.expectedAsOf) : "--"}）：本卡展示的是 {data.asOf ? formatCnDate(data.asOf) : "--"} 的值 —— 指数只发布"各成分指标齐备"的交易日。
-            </p>
-          ) : stale === null ? (
-            <p className="sent-hero__freshness num" data-testid="sentiment-composite-freshness-unknown">
-              无法判定新鲜度（本地判不出最新完整交易日）：本卡**不**声称数据是新的。
-            </p>
-          ) : null}
-
-          {stale === true && data.latestWithheld ? (
-            <p className="sent-hero__freshness num" data-testid="sentiment-composite-withheld">
-              {withheldSentence(data.latestWithheld)}
-            </p>
-          ) : null}
-
-          {provisional === true ? (
-            <p className="sent-hero__freshness sent-flag num" data-testid="sentiment-composite-provisional">
-              本期缺融资融券（交易所 T+1 披露）：该值待上游披露后重算，届时可能变化。
-            </p>
-          ) : provisional === null ? (
-            <p className="sent-hero__freshness num" data-testid="sentiment-composite-provisional-unknown">
-              无法判定本期是否为临时值（缺参与集登记或缺交易日历）：本卡**不**声称该值是终值。
-            </p>
-          ) : null}
-
-          <div className="sent-hero__value-row">
-            <span className="sent-hero__value num" data-testid="sentiment-composite-value">
-              {data.value == null ? "--" : data.value.toFixed(2)}
-            </span>
-            <span className="sent-hero__unit">分</span>
-            {data.value == null ? (
-              <span className="sent-missing">本期 value = NULL（算不出，不是 0 分）</span>
-            ) : (
-              <span className="sent-hero__raw num">原始值 {data.value}</span>
-            )}
+        <div className="sent-hero__grid">
+          {/* Col 1: Core Score + Momentum */}
+          <div className="sent-hero__score-col">
+            <div className="sent-hero__value-row">
+              <span className="sent-hero__value num" data-testid="sentiment-composite-value">
+                {data.value == null ? "--" : fmtNum(data.value, 2)}
+              </span>
+              <span className="sent-hero__unit">分</span>
+              {hasPercentile ? (
+                <span
+                  className={`sent-pct-pill sent-pct-pill--${tone} num`}
+                  data-testid="sentiment-composite-percentile"
+                >
+                  历史分位 P{fmtNum(p, 1)}
+                </span>
+              ) : (
+                <span
+                  className="sent-pct-pill sent-pct-pill--none num"
+                  data-testid={data.insufficientHistory ? "sentiment-composite-insufficient" : "sentiment-composite-no-position"}
+                >
+                  {data.insufficientHistory ? "样本不足" : "当期缺失"}
+                </span>
+              )}
+            </div>
+            <div className="sent-hero__chips num">
+              <span className="sent-chip">
+                5D动量 <strong>{fmtSigned(analytics?.delta5d, 1)}</strong>
+              </span>
+              <span className="sent-chip">
+                20D动量 <strong>{fmtSigned(analytics?.delta20d, 1)}</strong>
+              </span>
+              <span className="sent-chip">
+                分化度 σ <strong>{fmtNum(analytics?.dispersion, 1, "pt")}</strong>
+              </span>
+            </div>
           </div>
 
-          <div className="sent-rail" data-testid="sentiment-composite-rail" role="img" aria-label={railLabel}>
-            <span className="sent-rail__band sent-rail__band--cold" />
-            <span className="sent-rail__band sent-rail__band--hot" />
-            {markerLeft != null ? (
-              <span
-                className={`sent-rail__marker sent-rail__marker--${tone}`}
-                style={{ left: `${markerLeft}%` }}
-                data-testid="sentiment-composite-marker"
-              />
+          {/* Col 2: Visual Spectrum Gauge */}
+          <div className="sent-hero__gauge-col">
+            <div className="sent-hero__subcap">
+              <span>0–100 历史分位光谱</span>
+              <span className="num">窗口 {data.window ?? "--"} 交易日 · 样本 {data.sampleCount ?? "--"}</span>
+            </div>
+            <div className="sent-rail sent-rail--spectrum" data-testid="sentiment-composite-rail" role="img" aria-label="情绪历史分位光谱">
+              {markerLeft != null ? (
+                <span
+                  className={`sent-rail__marker sent-rail__marker--${tone}`}
+                  style={{ left: `${markerLeft}%` }}
+                  data-testid="sentiment-composite-marker"
+                />
+              ) : null}
+            </div>
+            <div className="sent-rail__scale num">
+              <span className="sent-rail__legend--cold">0 极冷(&lt;10)</span>
+              <span>30</span>
+              <span>50 中位</span>
+              <span>70</span>
+              <span className="sent-rail__legend--hot">极热(&gt;90) 100</span>
+            </div>
+            {stale === true && data.latestWithheld ? (
+              <p className="sent-hero__hint num" data-testid="sentiment-composite-withheld">
+                {withheldSentence(data.latestWithheld)}
+              </p>
             ) : null}
           </div>
-          <div className="sent-rail__scale num">
-            <span>0</span>
-            <span className="sent-rail__legend sent-rail__legend--cold">低于 10 极冷</span>
-            <span className="sent-rail__legend sent-rail__legend--hot">高于 90 极热</span>
-            <span>100</span>
-          </div>
 
-          {hasPercentile ? (
-            <p className={`sent-hero__percentile sent-hero__percentile--${tone} num`}>
-              <span data-testid="sentiment-composite-percentile">历史分位 {p.toFixed(1)}</span>
-            </p>
-          ) : (
-            <p className="sent-hero__percentile sent-hero__percentile--none num">
-              <span data-testid={data.insufficientHistory ? "sentiment-composite-insufficient" : "sentiment-composite-no-position"}>
-                {noPercentileText}
+          {/* Col 3: S10 Market Regime Compact Panel */}
+          <div className="sent-hero__regime-col">
+            <div className="sent-hero__subcap">
+              <span>市场体制（S10 状态机）</span>
+              {regime?.state ? (
+                <strong style={{ color: REGIME_VAR[regime.state] ?? "var(--text-primary)" }}>
+                  ● {regime.state} · {regime.duration_days ?? "--"}天
+                </strong>
+              ) : (
+                <span>--</span>
+              )}
+            </div>
+            {transitionEntries.length > 0 ? (
+              <div className="sent-trans-bar" title="历史同态下一交易日转移频率">
+                {transitionEntries.map((item) => {
+                  const pct = Math.round(item.prob * 100);
+                  return (
+                    <span
+                      key={item.state}
+                      className="sent-trans-bar__seg num"
+                      style={{
+                        width: `${item.prob * 100}%`,
+                        background: REGIME_VAR[item.state] ?? "var(--regime-neutral)",
+                      }}
+                    >
+                      {pct >= 14 ? `${item.state} ${pct}%` : ""}
+                    </span>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="sent-trans-bar sent-trans-bar--empty" />
+            )}
+            <div className="sent-hero__chips num">
+              <span className="sent-chip">
+                T+5中位 <strong>{fmtSigned(regime?.forward["5d"]?.median_pct, 2, "%")}</strong>
               </span>
-            </p>
-          )}
-
-          {legsRegistered ? (
-            <p className="sent-hero__legs num" data-testid="sentiment-composite-legs-line">
-              本日由 {data.legCount ?? "--"}/{data.totalLegs ?? "--"} 个成分指标合成 · 生效权重 {fmtWeight(data.effectiveWeight)}
-              {data.minEffectiveWeight == null ? null : `（下限 ${fmtWeight(data.minEffectiveWeight)}）`}
-            </p>
-          ) : (
-            <p className="sent-hero__legs num" data-testid="sentiment-composite-legs-unregistered">
-              该行未登记参与成分指标与生效权重（extra 缺 participants / n_constituents），无法披露「N/11 个成分指标」。
-            </p>
-          )}
-          {data.legs.length > 0 ? <p className="sent-hero__legs-list num">参与成分指标：{data.legs.join("、")}</p> : null}
-          <p className="sent-hero__window num">
-            {data.window == null && data.sampleCount == null
-              ? "窗口信息未下发"
-              : `分位窗口 ${data.window ?? "--"} 个交易日 · 有效样本 ${data.sampleCount ?? "--"}`}
-          </p>
-        </>
+              <span className="sent-chip">
+                T+20中位 <strong>{fmtSigned(regime?.forward["20d"]?.median_pct, 2, "%")}</strong>
+              </span>
+            </div>
+          </div>
+        </div>
       )}
 
-      <p className="sent-hero__caliber num" data-testid={`sentiment-caliber-${NOTE_COMPOSITE.id}`}>
-        <span className="sent-caliber__src">{NOTE_COMPOSITE.source}</span>
-        <span className="sent-caliber__text">{NOTE_COMPOSITE.text}</span>
-      </p>
+      <Drawer
+        open={auditOpen}
+        onClose={() => setAuditOpen(false)}
+        width={520}
+        title="综合情绪口径与数据健康审计"
+      >
+        <div className="sent-audit-drawer">
+          <div className="sent-audit-box num">
+            <strong>当前快照元数据</strong>
+            <p>口径日：{data?.asOf ? formatCnDate(data.asOf) : "--"} · 版本：{data?.caliberVersion ?? "--"}</p>
+            <p>
+              参与成分：{data?.legCount ?? "--"}/{data?.totalLegs ?? "--"} · 生效权重 {fmtWeight(data?.effectiveWeight ?? null)}
+              {data?.minEffectiveWeight != null ? `（发布下限 ${fmtWeight(data.minEffectiveWeight)}）` : ""}
+            </p>
+            {data?.legs.length ? <p>参与键：{data.legs.join("、")}</p> : null}
+            {data?.latestWithheld ? <p>{withheldSentence(data.latestWithheld)}</p> : null}
+          </div>
+          <div className="sent-audit-box" data-testid="sentiment-caliber-composite-weights">
+            <strong>{NOTE_COMPOSITE.source}</strong>
+            <p>{NOTE_COMPOSITE.text}</p>
+          </div>
+          {regime?.notes?.length ? (
+            <div className="sent-audit-box">
+              <strong>S10 市场体制说明</strong>
+              {regime.notes.map((n) => <p key={n}>• {n}</p>)}
+            </div>
+          ) : null}
+        </div>
+      </Drawer>
     </section>
   );
 }

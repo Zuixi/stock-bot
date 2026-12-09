@@ -162,3 +162,17 @@ export const NEWS_MODULE_TREE: NavNode[] = [
     ],
   },
 ];
+
+export const SENTIMENT_MODULE_TREE: NavNode[] = [
+  {
+    key: "sentiment-market",
+    title: "全市场情绪",
+    children: [
+      { key: "sentiment-market-overview", title: "综合驾驶舱", path: "/sentiment" },
+      { key: "sentiment-market-quant", title: "量化预警与回测", path: "/sentiment?view=quant" },
+      { key: "sentiment-market-metrics", title: "全维指标明细", path: "/sentiment?view=metrics" },
+    ],
+  },
+  { key: "sentiment-sector", title: "行业板块情绪", path: "/sentiment?scope=sector" },
+  { key: "sentiment-stock", title: "个股情绪博弈", path: "/sentiment?scope=stock" },
+];

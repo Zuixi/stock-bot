@@ -12,7 +12,7 @@ function getPackageName(id: string): string | null {
   if (parts[0]?.startsWith("@") && parts.length >= 2) {
     return `${parts[0]}/${parts[1]}`;
   }
-  return parts[0] ?? null;
+  return parts[0] || null;
 }
 
 export default defineConfig({
@@ -28,16 +28,27 @@ export default defineConfig({
         manualChunks(id) {
           const pkg = getPackageName(id);
           if (!pkg) return undefined;
-          if (pkg === "react" || pkg === "react-dom" || pkg === "react-router-dom" || pkg === "react-router" || pkg === "scheduler") {
+          if (
+            pkg === "react" ||
+            pkg === "react-dom" ||
+            pkg === "react-router-dom" ||
+            pkg === "react-router" ||
+            pkg === "scheduler"
+          ) {
             return "vendor-react";
           }
           if (pkg === "echarts" || pkg === "zrender" || pkg === "echarts-for-react") {
             return "vendor-echarts";
           }
-          if (pkg === "antd" || pkg.startsWith("@ant-design/") || pkg.startsWith("rc-") || pkg.startsWith("@rc-component/")) {
+          if (
+            pkg === "antd" ||
+            pkg.startsWith("@ant-design/") ||
+            pkg.startsWith("rc-") ||
+            pkg.startsWith("@rc-component/")
+          ) {
             return "vendor-antd";
           }
-          if (pkg.startsWith("@tanstack/")) {
+          if (pkg.startsWith("@tanstack/") || pkg === "zustand") {
             return "vendor-query";
           }
           return undefined;
