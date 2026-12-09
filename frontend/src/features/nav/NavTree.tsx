@@ -1,11 +1,13 @@
 import { Menu } from "antd";
 import type { MenuProps } from "antd";
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CountBadge } from "./CountBadge";
 import type { NavNode } from "./types";
 
 type NavTreeNode = NonNullable<MenuProps["items"]>[number];
+
+const HOVER_INTENT_MS = 120;
 
 export interface NavTreeProps {
   nodes: NavNode[];
@@ -13,20 +15,27 @@ export interface NavTreeProps {
   defaultOpenKeys?: string[];
   inlineCollapsed?: boolean;
   navigateOnLeafClick?: boolean;
+  onItemHover?: (node: NavNode) => void;
   style?: React.CSSProperties;
   "data-testid"?: string;
 }
 
 export function matchActiveKey(nodes: NavNode[], pathname: string, search = ""): string | undefined {
   const full = `${pathname}${search}`;
+  const currentParams = new URLSearchParams(search);
   let best: { key: string; score: number } | undefined;
   const walk = (list: NavNode[]) => {
     for (const node of list) {
       if (node.path) {
-        const hasQuery = node.path.includes("?");
-        if (hasQuery) {
-          if (full === node.path) {
-            const score = node.path.length + 1000;
+        const qIdx = node.path.indexOf("?");
+        if (qIdx >= 0) {
+          const nodePath = node.path.slice(0, qIdx);
+          const nodeParams = new URLSearchParams(node.path.slice(qIdx + 1));
+          const allMatch =
+            pathname === nodePath &&
+            Array.from(nodeParams.entries()).every(([k, v]) => currentParams.get(k) === v);
+          if (full === node.path || allMatch) {
+            const score = node.path.length + (full === node.path ? 1200 : 1000);
             if (!best || score > best.score) best = { key: node.key, score };
           }
         } else if (pathname === node.path || pathname.startsWith(`${node.path}/`)) {
@@ -41,7 +50,17 @@ export function matchActiveKey(nodes: NavNode[], pathname: string, search = ""):
   return best?.key;
 }
 
-function toMenuItems(nodes: NavNode[], onLeafClick: (n: NavNode) => void, navigateOnLeafClick: boolean): NavTreeNode[] {
+interface HoverHandlers {
+  enter: (node: NavNode) => void;
+  leave: () => void;
+}
+
+function toMenuItems(
+  nodes: NavNode[],
+  onLeafClick: (n: NavNode) => void,
+  navigateOnLeafClick: boolean,
+  hover?: HoverHandlers
+): NavTreeNode[] {
   return nodes.map((node) => {
     const label = (
       <span
@@ -59,6 +78,9 @@ function toMenuItems(nodes: NavNode[], onLeafClick: (n: NavNode) => void, naviga
         )}
       </span>
     );
+    const hoverProps = hover
+      ? { onMouseEnter: () => hover.enter(node), onMouseLeave: hover.leave }
+      : {};
     if (!node.children?.length) {
       return {
         key: node.key,
@@ -66,6 +88,7 @@ function toMenuItems(nodes: NavNode[], onLeafClick: (n: NavNode) => void, naviga
         label,
         disabled: !node.path,
         onClick: navigateOnLeafClick && node.path ? () => onLeafClick(node) : undefined,
+        ...hoverProps,
       };
     }
     return {
@@ -73,7 +96,8 @@ function toMenuItems(nodes: NavNode[], onLeafClick: (n: NavNode) => void, naviga
       icon: node.icon,
       label,
       onClick: node.path ? () => onLeafClick(node) : undefined,
-      children: toMenuItems(node.children, onLeafClick, navigateOnLeafClick),
+      ...hoverProps,
+      children: toMenuItems(node.children, onLeafClick, navigateOnLeafClick, hover),
     };
   });
 }
@@ -84,14 +108,47 @@ export function NavTree({
   defaultOpenKeys,
   inlineCollapsed = false,
   navigateOnLeafClick = true,
+  onItemHover,
   style,
   "data-testid": dataTestId,
 }: NavTreeProps) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
+  const hoverTimerRef = useRef<number | null>(null);
+  const onItemHoverRef = useRef(onItemHover);
+  onItemHoverRef.current = onItemHover;
+  const hasHover = Boolean(onItemHover);
+
+  const clearHoverTimer = useCallback(() => {
+    if (hoverTimerRef.current != null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearHoverTimer, [clearHoverTimer]);
+
+  const scheduleHover = useCallback(
+    (node: NavNode) => {
+      clearHoverTimer();
+      if (!onItemHoverRef.current) return;
+      hoverTimerRef.current = window.setTimeout(() => {
+        hoverTimerRef.current = null;
+        onItemHoverRef.current?.(node);
+      }, HOVER_INTENT_MS);
+    },
+    [clearHoverTimer]
+  );
+
   const items = useMemo(
-    () => toMenuItems(nodes, (n) => n.path && navigate(n.path), navigateOnLeafClick),
-    [nodes, navigate, navigateOnLeafClick]
+    () =>
+      toMenuItems(
+        nodes,
+        (n) => n.path && navigate(n.path),
+        navigateOnLeafClick,
+        hasHover ? { enter: scheduleHover, leave: clearHoverTimer } : undefined
+      ),
+    [nodes, navigate, navigateOnLeafClick, hasHover, scheduleHover, clearHoverTimer]
   );
   const selectedKey = useMemo(() => matchActiveKey(nodes, pathname, search), [nodes, pathname, search]);
 

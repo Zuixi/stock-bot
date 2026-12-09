@@ -9,9 +9,10 @@ export interface ModuleSideNavProps {
   width?: number;
   collapsed?: boolean;
   defaultOpenKeys?: string[];
+  onItemHover?: (node: NavNode) => void;
 }
 
-export function ModuleSideNav({ nodes, primary, width = 240, collapsed = false, defaultOpenKeys }: ModuleSideNavProps) {
+export function ModuleSideNav({ nodes, primary, width = 240, collapsed = false, defaultOpenKeys, onItemHover }: ModuleSideNavProps) {
   if (!nodes.length && !primary) return null;
   return (
     <Layout.Sider
@@ -34,6 +35,7 @@ export function ModuleSideNav({ nodes, primary, width = 240, collapsed = false, 
           mode="inline"
           inlineCollapsed={collapsed}
           defaultOpenKeys={defaultOpenKeys}
+          onItemHover={onItemHover}
           style={{ border: "none", background: "transparent" }}
           data-testid="module-side-nav"
         />

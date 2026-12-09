@@ -10,6 +10,17 @@ export function formatMetricValue(value: number | null | undefined, unit: string
   return `${value.toFixed(UNIT_PRECISION[suffix] ?? 2)}${suffix}`;
 }
 
+export function fmtNum(value: number | null | undefined, digits = 2, suffix = ""): string {
+  if (value == null || Number.isNaN(value)) return "--";
+  return `${value.toFixed(digits)}${suffix}`;
+}
+
+export function fmtSigned(value: number | null | undefined, digits = 2, suffix = ""): string {
+  if (value == null || Number.isNaN(value)) return "--";
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(digits)}${suffix}`;
+}
+
 export const PERCENTILE_FIELD_IS_RATIO: Record<SentimentPercentileField, boolean> = {
   zt_count: false, broken_rate: true, promo_1to2: true,
 };

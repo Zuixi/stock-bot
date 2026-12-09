@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Card, Col, Empty, Row, Spin } from "antd";
 import { fetchIndustryKnowledge, type IndustryKnowledge, type KnowledgeOrg, type MindmapNode } from "@/shared/api/industryResearch";
 import { EChart } from "@/shared/ui/EChart";
+import { ensureTreeCharts } from "@/shared/ui/echartsExtra";
 import { SourceBadge } from "@/features/industry-research/components/SourceBadge";
 
 const GROUPS = [
@@ -38,6 +39,7 @@ const mindmapOption = (root: MindmapNode): Record<string, unknown> => ({
 });
 
 function KnowledgeContent({ data }: { data: IndustryKnowledge }) {
+  ensureTreeCharts();
   if (!data.org.length && !data.principle && !data.mindmap) {
     return <Empty description="知识库内容待录入 — 该行业暂无机构图谱 / 原则 / 思维导图" />;
   }

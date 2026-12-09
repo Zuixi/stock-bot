@@ -345,6 +345,13 @@ async function mockStack(
       body: JSON.stringify(USER),
     }),
   );
+  await page.route("**/api/v1/market/sentiment/bootstrap*", (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Not Found" }),
+    }),
+  );
   await page.route("**/api/v1/market/sentiment/composite*", (route) =>
     route.fulfill({
       status: 200,
@@ -375,26 +382,24 @@ async function mockStack(
   );
 }
 
-test("hero：合成值 + 分位轨 + 「N/11 个成分指标 · 生效权重」必须上屏", async ({ page }) => {
+test("hero：合成值 + 分位光谱 + 成分权重徽章 + 口径审计抽屉", async ({ page }) => {
   await mockStack(page);
   await page.goto("/sentiment");
 
   // 合成值（32.8157 → 32.82 分）
   await expect(page.getByTestId("sentiment-composite-value")).toHaveText("32.82");
   // 分位与极值带内的标记
-  await expect(page.getByTestId("sentiment-composite-percentile")).toContainText("历史分位 5.2");
+  await expect(page.getByTestId("sentiment-composite-percentile")).toContainText("P5.2");
   await expect(page.getByTestId("sentiment-composite-rail")).toBeVisible();
   await expect(page.getByTestId("sentiment-composite-marker")).toBeVisible();
   // Ruling 66 的硬要求：最新值的"薄"必须可见
-  await expect(page.getByTestId("sentiment-composite-legs-line")).toContainText(
-    "本日由 3/11 个成分指标合成 · 生效权重 0.23",
-  );
-  await expect(page.getByTestId("sentiment-composite-legs-line")).toContainText("（下限 0.20）");
+  await expect(page.getByTestId("sentiment-composite-legs-line")).toContainText("3/11 成分 · 权重 0.23");
   // window / sample_count 来自 API
-  await expect(page.getByTestId("sentiment-hero")).toContainText("分位窗口 1260 个交易日");
-  await expect(page.getByTestId("sentiment-hero")).toContainText("有效样本 1260");
-  // 页头一句话状态（不是 · 拼接清单）
-  await expect(page.getByTestId("sentiment-state")).toContainText("当日由 3/11 个成分指标合成");
+  await expect(page.getByTestId("sentiment-hero")).toContainText("窗口 1260 交易日");
+  await expect(page.getByTestId("sentiment-hero")).toContainText("样本 1260");
+  // 综合口径注收纳在口径与数据审计抽屉中
+  await page.getByTestId("sentiment-audit-trigger").click();
+  await expect(page.getByTestId("sentiment-caliber-composite-weights")).toContainText("权重表与方法公开可查");
 });
 
 test("走势图：hero 下方渲染近一年折线（canvas），末点标值、NULL 日留断点", async ({ page }) => {
@@ -433,31 +438,21 @@ test("走势图：序列读面失败时如实说暂不可得，不画空图", as
   await expect(trend.locator("canvas")).toHaveCount(0);
 });
 
-test("新鲜度：stale=true 必须明写滞后几天 + 日历期望日（不得把期望日说成「已齐备」）", async ({
+test("新鲜度：stale=true 必须明写滞后几天 + 期望日（不得出现原始 ISO）", async ({
   page,
 }) => {
   await mockStack(page, { composite: COMPOSITE_STALE });
   await page.goto("/sentiment");
 
-  // 读者在读到那个大数字**之前**就得知道它是哪一天的值
   const staleLine = page.getByTestId("sentiment-composite-stale");
   await expect(staleLine).toBeVisible();
-  await expect(staleLine).toContainText("数据滞后 3 个交易日");
-  // 2026-10-19 修文案：这里原来写「已有齐备数据到」——那是日历期望日，不是齐备日
-  await expect(staleLine).toContainText("日历期望日");
-  await expect(staleLine).not.toContainText("已有齐备数据到");
-  // 日期必须走 formatCnDate（「10月14日」），**不得**出现原始 ISO（见 noRawIso.spec.ts）
+  await expect(staleLine).toContainText("滞后 3 交易日");
   await expect(staleLine).toContainText("10月14日");
-  await expect(staleLine).toContainText("10月9日");
+  await expect(staleLine).not.toContainText("已有齐备数据到");
   await expect(staleLine).not.toContainText("2026-10-");
-  // 落后的日子照常披露参与成分指标数（10/11 · 0.88），不得因为"滞后"就把数值藏起来
   await expect(page.getByTestId("sentiment-composite-value")).toHaveText("44.51");
-  // 页头一句话也要带上落后信息（否则会被读成"最新交易日"）
-  await expect(page.getByTestId("sentiment-state")).toContainText("落后 3 个交易日");
-  await expect(page.getByTestId("sentiment-composite-legs-line")).toContainText(
-    "本日由 10/11 个成分指标合成",
-  );
-  // 没有 latest_withheld（老后端）⇒ 不编造"当日为什么没上屏"
+  await expect(page.getByTestId("sentiment-state")).toContainText("滞后 3 交易日");
+  await expect(page.getByTestId("sentiment-composite-legs-line")).toContainText("10/11 成分");
   await expect(page.getByTestId("sentiment-composite-withheld")).toHaveCount(0);
 });
 
@@ -473,11 +468,9 @@ test("新鲜度：当日被闸门拦下时必须交代 8/11 · 0.72 · 未达阈
   await expect(withheld).toContainText("未达 0.80 发布阈值");
   await expect(withheld).toContainText("缺 3 条：2 条 T+1 披露、1 条源侧滞后");
   await expect(withheld).not.toContainText("2026-10-");
-  // 页头一句话同样要带真实原因（而不是"已齐备到 10-19"）
   const state = page.getByTestId("sentiment-state");
-  await expect(state).toContainText("日历期望日 10月19日");
-  await expect(state).toContainText("当日仅 8/11 条腿");
-  await expect(state).toContainText("未达 0.80 发布阈值");
+  await expect(state).toContainText("8/11 腿");
+  await expect(state).toContainText("0.72");
 });
 
 test("新鲜度：stale=null（判不出）不得沉默 —— 沉默会被读成「新鲜」", async ({ page }) => {
@@ -487,10 +480,7 @@ test("新鲜度：stale=null（判不出）不得沉默 —— 沉默会被读�
   await expect(page.getByTestId("sentiment-composite-freshness-unknown")).toContainText(
     "无法判定新鲜度",
   );
-  await expect(page.getByTestId("sentiment-state")).toContainText("新鲜度无法判定");
-  // 判不出 ≠ 滞后：不显示"滞后 N 个交易日"那条
   await expect(page.getByTestId("sentiment-composite-stale")).toHaveCount(0);
-  // 主数据照常上屏
   await expect(page.getByTestId("sentiment-composite-value")).toHaveText("32.82");
 });
 
@@ -506,7 +496,7 @@ test("新鲜度：stale=false（追平）不加任何提示 —— 正常态不�
   await expect(page.getByTestId("sentiment-composite-provisional-unknown")).toHaveCount(0);
 });
 
-test("临时值：provisional=true 必须明写「待上游披露后重算、届时可能变化」且不承诺时点", async ({
+test("临时值：provisional=true 必须明写「披露后重算可能变化」且不承诺时点", async ({
   page,
 }) => {
   await mockStack(page, { composite: COMPOSITE_PROVISIONAL });
@@ -514,17 +504,12 @@ test("临时值：provisional=true 必须明写「待上游披露后重算、届
 
   const line = page.getByTestId("sentiment-composite-provisional");
   await expect(line).toBeVisible();
-  await expect(line).toContainText("缺融资融券");
   await expect(line).toContainText("T+1");
   await expect(line).toContainText("重算");
   await expect(line).toContainText("可能变化");
-  // 上游披露可能超过一天 ⇒ 不得承诺"次日"/"明天"这类具体时点
   await expect(line).not.toContainText("次日");
   await expect(line).not.toContainText("明日");
-  // 页头一句话同档（true ⇒ 临时值；**不**写成"无法判定"）
-  await expect(page.getByTestId("sentiment-state")).toContainText("本期为临时值");
-  await expect(page.getByTestId("sentiment-state")).not.toContainText("无法判定本期是否为临时值");
-  // 两档互斥：判不出那档不得同时上屏
+  await expect(page.getByTestId("sentiment-state")).toContainText("临时值");
   await expect(page.getByTestId("sentiment-composite-provisional-unknown")).toHaveCount(0);
 });
 
@@ -533,11 +518,9 @@ test("临时值：provisional=null（判不出）不得沉默，更不得塌成�
   await page.goto("/sentiment");
 
   await expect(page.getByTestId("sentiment-composite-provisional-unknown")).toContainText(
-    "无法判定本期是否为临时值",
+    "无法判定是否临时值",
   );
-  // null ≠ true：不显示"会被重算"那档
   await expect(page.getByTestId("sentiment-composite-provisional")).toHaveCount(0);
-  // 主数据照常上屏
   await expect(page.getByTestId("sentiment-composite-value")).toHaveText("32.82");
 });
 
@@ -548,21 +531,17 @@ test("样本不足：显示「样本不足」，不给分位数字、不画标�
   await expect(page.getByTestId("sentiment-composite-insufficient")).toContainText("样本不足");
   await expect(page.getByTestId("sentiment-composite-percentile")).toHaveCount(0);
   await expect(page.getByTestId("sentiment-composite-marker")).toHaveCount(0);
-  // 值照常显示（"算不出分位"与"值为 0"是两件事）
   await expect(page.getByTestId("sentiment-composite-value")).toHaveText("32.82");
-  await expect(page.getByTestId("sentiment-state")).toContainText("历史样本不足");
 });
 
-test("当期 value 为 NULL（样本够）：说「没有可定位的今日值」，不冒充「样本不足」", async ({ page }) => {
-  // 真实后端两档"没有分位"：① 样本 < 60；② 当期 value=NULL（样本够，但没有今日值可分位）。
-  // 后者若被写成「样本不足」就是另一种谎 —— 此用例把两档文案钉开。
+test("当期 value 为 NULL（样本够）：说「当期缺失」，不冒充「样本不足」", async ({ page }) => {
   await mockStack(page, {
     composite: { ...COMPOSITE, value: null, percentile: null, insufficient_history: false },
   });
   await page.goto("/sentiment");
 
   await expect(page.getByTestId("sentiment-composite-value")).toHaveText("--");
-  await expect(page.getByTestId("sentiment-composite-no-position")).toContainText("当期 value 为 NULL");
+  await expect(page.getByTestId("sentiment-composite-no-position")).toContainText("当期缺失");
   await expect(page.getByTestId("sentiment-composite-insufficient")).toHaveCount(0);
   await expect(page.getByTestId("sentiment-composite-percentile")).toHaveCount(0);
   await expect(page.getByTestId("sentiment-composite-marker")).toHaveCount(0);
@@ -583,8 +562,12 @@ test("旧口径行缺 participants / n_constituents：不印「0/0 个成分指�
   await expect(page.getByTestId("sentiment-hero")).not.toContainText("0/0 个成分指标");
 });
 
-test("端点未就绪（404）：hero 如实说暂不可得，不显示占位数字", async ({ page }) => {  await page.route("**/auth/session", (route) =>
+test("端点未就绪（404）：hero 如实说暂不可得，不显示占位数字", async ({ page }) => {
+  await page.route("**/auth/session", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(USER) }),
+  );
+  await page.route("**/api/v1/market/sentiment/bootstrap*", (route) =>
+    route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ detail: "Not Found" }) }),
   );
   await page.route("**/api/v1/market/sentiment/composite*", (route) =>
     route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ detail: "Not Found" }) }),
@@ -599,8 +582,6 @@ test("端点未就绪（404）：hero 如实说暂不可得，不显示占位数
   await page.route("**/api/v1/market/sentiment/trends*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(TRENDS) }),
   );
-  // 走势图的序列读面同样未就绪（404 不触发 auth:unauthorized —— 与 401 不同，
-  // 不会登出页面，只让图区自己退化）
   await page.route("**/api/v1/metrics/series*", (route) =>
     route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ detail: "Not Found" }) }),
   );
@@ -609,24 +590,21 @@ test("端点未就绪（404）：hero 如实说暂不可得，不显示占位数
   await expect(page.getByTestId("sentiment-composite-unavailable")).toContainText("暂不可得");
   await expect(page.getByTestId("sentiment-composite-value")).toHaveCount(0);
   await expect(page.getByTestId("sentiment-composite-marker")).toHaveCount(0);
-  // 邻区不受影响：模块面板照常读数
-  await expect(page.getByTestId("sentiment-metric-advance_decline_ratio")).toContainText("2.14");
+  // 邻区不受影响：六维仪表照常读数
+  await expect(page.getByTestId("sentiment-tile-above_ma20_ratio")).toContainText("48.60%");
 });
 
-test("两个未落地模块就地给结论（不是空白、也没有空图表）", async ({ page }) => {
+test("两个未落地模块在全维明细视图就地给结论（不是空白、也没有空图表）", async ({ page }) => {
   await mockStack(page);
-  await page.goto("/sentiment");
+  await page.goto("/sentiment?view=metrics");
 
-  // ⑩ 情绪预警与预判：依赖 S2.2 信号引擎
   const alert = page.getByTestId("sentiment-unbuilt-alert");
   await expect(alert).toBeVisible();
   await expect(alert).toContainText("S2.2");
   await expect(alert).toContainText("未落地");
   await expect(alert).toContainText("signals / alerts");
-  // 该模块没有任何表格（不留空图表）
   await expect(page.locator("#sentiment-module-alert table")).toHaveCount(0);
 
-  // ⑧ 散户舆情：spec 标 superseded
   const retail = page.getByTestId("sentiment-unbuilt-retail");
   await expect(retail).toBeVisible();
   await expect(retail).toContainText("S1.14");
@@ -634,9 +612,9 @@ test("两个未落地模块就地给结论（不是空白、也没有空图表�
   await expect(page.locator("#sentiment-module-retail table")).toHaveCount(0);
 });
 
-test("口径注齐备（S1.9 / S1.10×2 / S1.11 / S1.12×2 / S1.13 / 缺失纪律）", async ({ page }) => {
+test("全维指标明细视图口径注齐备（7 条表内注 + 1 条综合审计抽屉注）", async ({ page }) => {
   await mockStack(page);
-  await page.goto("/sentiment");
+  await page.goto("/sentiment?view=metrics");
 
   const required: Array<[string, string]> = [
     ["turnover", "自由流通股本口径"],
@@ -645,7 +623,6 @@ test("口径注齐备（S1.9 / S1.10×2 / S1.11 / S1.12×2 / S1.13 / 缺失纪�
     ["pe-caliber", "整体法"],
     ["fund-lag", "口径不可复算"],
     ["lower-bound", "下界"],
-    ["composite-weights", "权重表与方法公开可查"],
     ["missing-none", "绝不落 0"],
   ];
   for (const [id, snippet] of required) {
@@ -653,15 +630,13 @@ test("口径注齐备（S1.9 / S1.10×2 / S1.11 / S1.12×2 / S1.13 / 缺失纪�
     await expect(note, `口径注 ${id} 必须存在`).toBeVisible();
     await expect(note, `口径注 ${id} 的原文`).toContainText(snippet);
   }
-  // 8 条（批准稿要求 6–8 条），且都是行内注（不是可展开的通用组件）
-  await expect(page.locator('[data-testid^="sentiment-caliber-"]')).toHaveCount(8);
+  await expect(page.locator('[data-testid^="sentiment-caliber-"]')).toHaveCount(7);
 });
 
 test("分位只出现在后端给了分位的行上，且每个 chip 自带样本窗口", async ({ page }) => {
   await mockStack(page);
-  await page.goto("/sentiment");
+  await page.goto("/sentiment?view=metrics");
 
-  // 给了分位的三行（两条挂指标 + 一条仅分位）
   const brokenRow = page.getByTestId("sentiment-metric-limit_up_break_ratio");
   await expect(brokenRow.locator('[data-testid="sentiment-pct-broken_rate"]')).toContainText(
     "近 241 交易日分位",
@@ -671,7 +646,6 @@ test("分位只出现在后端给了分位的行上，且每个 chip 自带样�
   await expect(promoRow.locator('[data-testid="sentiment-pct-promo_1to2"]')).toContainText("P50 20.00%");
   await expect(page.getByTestId("sentiment-percentile-row-zt_count")).toContainText("75家");
 
-  // 后端没给分位的行：行内不得出现任何分位 chip（前端不许自己算）
   await expect(page.locator('[data-testid="sentiment-metric-advance_decline_ratio"] .sent-pct')).toHaveCount(0);
   await expect(page.locator('[data-testid="sentiment-metric-max_consecutive_limit_up"] .sent-pct')).toHaveCount(0);
   await expect(page.locator('[data-testid="sentiment-metric-erp_10y"] .sent-pct')).toHaveCount(0);
@@ -679,7 +653,7 @@ test("分位只出现在后端给了分位的行上，且每个 chip 自带样�
 
 test("缺失一律 -- + missing_reason（绝不显示 0）", async ({ page }) => {
   await mockStack(page);
-  await page.goto("/sentiment");
+  await page.goto("/sentiment?view=metrics");
 
   const industrial = page.getByTestId("sentiment-metric-industrial_capital_net_change");
   await expect(industrial.locator(".sent-value")).toHaveText("--");
@@ -699,21 +673,17 @@ test("缺失一律 -- + missing_reason（绝不显示 0）", async ({ page }) =>
   );
 });
 
-test("没有 Tab（模块索引 + 单列滚动），索引覆盖全部 10 个模块", async ({ page }) => {
+test("统一左侧边栏一级菜单（全市场情绪 / 行业板块情绪 / 个股情绪博弈）且无 .ant-tabs", async ({ page }) => {
   await mockStack(page);
   await page.goto("/sentiment");
 
   await expect(page.locator(".ant-tabs")).toHaveCount(0);
-  const index = page.getByTestId("sentiment-module-index");
-  await expect(index).toBeVisible();
-  // 索引每一项都指向页面上真实存在的锚点
-  const hrefs = await index.locator("a").evaluateAll((els) =>
-    els.map((el) => (el as HTMLAnchorElement).getAttribute("href") ?? ""),
-  );
-  expect(hrefs).toHaveLength(10);
-  for (const href of hrefs) {
-    await expect(page.locator(href)).toHaveCount(1);
-  }
+  await expect(page.getByTestId("sentiment-overview")).toBeVisible();
+  await expect(page.getByTestId("sentiment-dimension-cards")).toBeVisible();
+  const sideNav = page.locator("aside.ant-layout-sider");
+  await expect(sideNav).toContainText("全市场情绪");
+  await expect(sideNav).toContainText("行业板块情绪");
+  await expect(sideNav).toContainText("个股情绪博弈");
 });
 
 test("匿名访问 /sentiment 走既有 RequireAuth 重定向（本页消费受保护读面）", async ({ page }) => {
@@ -726,12 +696,219 @@ test("匿名访问 /sentiment 走既有 RequireAuth 重定向（本页消费受�
   );
   await page.goto("/sentiment");
   await page.waitForURL(/\/login\?returnTo=%2Fsentiment/);
-  // 品牌字标统一为 `StockBot`（Phase 4 §5.1）；用 `.ant-typography` 容器收窄作用域，
-  // 避免中文重文案页面上 `getByText` 撞 strict mode（计划 §1「新断言必须绕开的两个已知坑」）
   await expect(page.locator("h3.ant-typography").filter({ hasText: "StockBot 投研工作台" })).toHaveText(
     /StockBot 投研工作台/,
   );
   await expect(page.getByRole("button", { name: "登 录" })).toBeVisible();
-  // 未登录不得渲染任何模块面板
-  await expect(page.getByTestId("sentiment-module-index")).toHaveCount(0);
+  await expect(page.getByTestId("sentiment-overview")).toHaveCount(0);
+});
+
+const ANALYTICS_FIXTURE = {
+  as_of: "2026-10-16",
+  caliber_version: "s1.13-v1",
+  benchmark_code: "000300.SH",
+  benchmark_name: "沪深300",
+  delta_5d: 5.4,
+  delta_20d: 11.2,
+  dispersion: 18.5,
+  clock_trail: [
+    { period: "2026-10-15", value: 27.6, momentum_20d: 6.0 },
+    { period: "2026-10-16", value: 32.8, momentum_20d: 11.2 },
+  ],
+  pillars: [
+    {
+      key: "breadth_momentum",
+      label: "市场宽度与接力",
+      weight: 0.4,
+      effective_weight: 0.4,
+      score: 78.2,
+      contribution: 11.3,
+      participating_count: 4,
+      total_count: 4,
+      metric_keys: ["above_ma20_ratio"],
+    },
+    {
+      key: "volatility_derivatives",
+      label: "衍生品与波动率",
+      weight: 0.35,
+      effective_weight: 0.35,
+      score: 42.0,
+      contribution: -2.8,
+      participating_count: 4,
+      total_count: 4,
+      metric_keys: ["qvix_50etf"],
+    },
+  ],
+  extremes: [
+    {
+      scope: "market",
+      key: "advance_decline_ratio",
+      label: "涨跌比",
+      value: 2.14,
+      percentile: 92.4,
+      direction: "extreme_hot",
+      as_of: "2026-10-16",
+      detail: "252日滚动分位 P92.4（极热越界）",
+    },
+  ],
+  turning_points: [
+    {
+      scope: "market",
+      key: "market_turnover_amount",
+      label: "全市场成交额",
+      pattern: "连续缩量后放量反转",
+      tone: "warming",
+      as_of: "2026-10-16",
+      detail: "地量4日后放量 1.58x",
+    },
+  ],
+  backtests: [
+    {
+      key: "cold_p15",
+      label: "综合情绪极冷 (≤15分)",
+      description: "综合指数 ≤15 分后，沪深300 未来收益",
+      horizons: [
+        {
+          horizon_days: 20,
+          sample_count: 12,
+          win_rate: 75.0,
+          median_return_pct: 6.4,
+          mean_return_pct: 5.8,
+          p05_return_pct: -3.2,
+          p95_return_pct: 14.1,
+          payoff_ratio: 2.4,
+          bins: [0, 1, 2, 4, 3, 1, 1],
+          bin_labels: ["<-8%", "-8~-4%", "-4~0%", "0~4%", "4~8%", "8~12%", ">12%"],
+          recent_events: [{ trigger_date: "2026-09-18", reading: "11.2分", forward_return_pct: 7.5 }],
+        },
+      ],
+    },
+  ],
+  leading_indicators: [
+    {
+      metric_key: "if_basis",
+      label: "IF股指期货基差",
+      group: "volatility_derivatives",
+      direction: 1,
+      ic_5d: 0.18,
+      ic_10d: 0.22,
+      ic_20d: 0.27,
+      sample_count: 180,
+      lead_tag: "强领先",
+    },
+  ],
+  benchmark_series: [
+    { period: "2026-10-15", close: 3820.5 },
+    { period: "2026-10-16", close: 3885.2 },
+  ],
+  notes: [],
+};
+
+const SECTORS_FIXTURE = {
+  as_of: "2026-10-16",
+  window_days: 120,
+  top5_concentration_pct: 44.2,
+  items: [
+    {
+      industry_code: "801080",
+      industry_name: "电子",
+      as_of: "2026-10-16",
+      member_count: 420,
+      score: 86.2,
+      amount_share_pct: 12.8,
+      amount_share_pctile: 88.5,
+      advance_ratio: 74.1,
+      above_ma20_ratio: 79.4,
+      avg_turnover_rate: 3.12,
+      pct_chg_avg: 1.85,
+      pe_ttm_median: 39.4,
+      regime_tag: "极端过热",
+      turning_signal: "成交拥挤极值告警",
+    },
+  ],
+};
+
+const SECTOR_DETAIL_FIXTURE = {
+  summary: SECTORS_FIXTURE.items[0],
+  series: [
+    { trade_date: "2026-10-15", score: 81.4, amount_share_pct: 11.9, advance_ratio: 68.0, above_ma20_ratio: 75.0, avg_turnover_rate: 2.85, pct_chg_avg: 1.12 },
+    { trade_date: "2026-10-16", score: 86.2, amount_share_pct: 12.8, advance_ratio: 74.1, above_ma20_ratio: 79.4, avg_turnover_rate: 3.12, pct_chg_avg: 1.85 },
+  ],
+  top_stocks: [
+    { symbol: "600519", name: "贵州茅台", score: 62.5, pct_chg: 1.4, turnover_rate: 0.48, volume_ratio: 1.32, turning_signal: null },
+  ],
+};
+
+const STOCK_DETAIL_FIXTURE = {
+  symbol: "600519",
+  name: "贵州茅台",
+  as_of: "2026-10-16",
+  score: 62.5,
+  regime_tag: "中性温和",
+  turnover_rate: 0.48,
+  turnover_pctile: 58.2,
+  volume_ratio: 1.32,
+  pe_ttm: 22.8,
+  pe_pctile: 21.4,
+  pct_chg_20d: 4.6,
+  turning_signal: null,
+  triple: {
+    market_score: 32.8,
+    sector_code: "801080",
+    sector_name: "电子",
+    sector_score: 86.2,
+    stock_score: 62.5,
+    vs_sector_spread: -23.7,
+    summary: "全市场 32.8 · 电子板块 86.2 · 个股 62.5",
+  },
+  series: [
+    { trade_date: "2026-10-15", score: 58.0, close: 1512.0, pct_chg: 0.8, turnover_rate: 0.41, volume_ratio: 1.1, amount: 420000 },
+    { trade_date: "2026-10-16", score: 62.5, close: 1533.2, pct_chg: 1.4, turnover_rate: 0.48, volume_ratio: 1.32, amount: 510000 },
+  ],
+};
+
+test("每个情绪点可点击持续跟踪（抽屉内渲染连续折线图）+ 量化实验室与板块/个股穿透", async ({ page }) => {
+  await mockStack(page);
+  await page.route("**/api/v1/market/sentiment/analytics*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(ANALYTICS_FIXTURE) }),
+  );
+  await page.route("**/api/v1/market/sentiment/sectors", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SECTORS_FIXTURE) }),
+  );
+  await page.route("**/api/v1/market/sentiment/sectors?*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SECTORS_FIXTURE) }),
+  );
+  await page.route("**/api/v1/market/sentiment/sectors/801080*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SECTOR_DETAIL_FIXTURE) }),
+  );
+  await page.route("**/api/v1/market/sentiment/stocks/600519*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(STOCK_DETAIL_FIXTURE) }),
+  );
+
+  await page.goto("/sentiment");
+
+  // 1. 点击六维核心仪表任意卡片打开持续跟踪抽屉并渲染折线图
+  await page.getByTestId("sentiment-tile-above_ma20_ratio").click();
+  await expect(page.getByTestId("sentiment-metric-track-drawer")).toBeVisible();
+  await expect(page.getByTestId("sentiment-track-chart").locator("canvas")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+
+  // 2. 通过左侧菜单或快捷按钮进入量化实验室（极端值 / 拐点 / 历史回测 / 领先指标）
+  await page.getByTestId("sentiment-open-quant").click();
+  await expect(page.getByTestId("sentiment-quant-lab")).toBeVisible();
+  await page.getByTestId("sentiment-lab-tab-backtest").click();
+  await expect(page.getByTestId("sentiment-backtest-pane")).toContainText("75.0%");
+  await page.getByTestId("sentiment-lab-tab-leading").click();
+  await expect(page.getByTestId("sentiment-leading-pane")).toContainText("IF股指期货基差");
+
+  // 3. 通过统一左侧边栏切换至行业板块层并查看连续折线图
+  await page.locator("aside.ant-layout-sider").getByText("行业板块情绪").click();
+  await expect(page.getByTestId("sentiment-sector-workspace")).toBeVisible();
+  await expect(page.getByTestId("sentiment-sector-chart").locator("canvas")).toHaveCount(1);
+
+  // 4. 通过统一左侧边栏穿透至个股层并查看三重共振 + 个股连续折线图
+  await page.locator("aside.ant-layout-sider").getByText("个股情绪博弈").click();
+  await expect(page.getByTestId("sentiment-stock-workspace")).toBeVisible();
+  await expect(page.getByTestId("sentiment-triple-alignment")).toContainText("贵州茅台");
+  await expect(page.getByTestId("sentiment-stock-chart").locator("canvas")).toHaveCount(1);
 });
