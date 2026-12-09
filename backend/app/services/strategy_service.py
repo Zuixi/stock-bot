@@ -14,22 +14,21 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 import orjson
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis import CacheClient
-from app.models.company_dossier import CompanyAuditOpinion, CompanyPledgeStat
 from app.models.daily_basic import DailyBasicIndicator
 from app.models.feature import StockFeature
 from app.models.financial import FinancialMetric, FinancialReportVersion
 from app.models.index_daily import IndexDaily
 from app.models.industry_research import IndustryMetric
-from app.models.market_data import ShareFloat
 from app.models.quote import DailyQuote
 from app.models.stock import Stock
 from app.models.strategy import UserStrategy
-from app.models.sw_industry import SwIndustryClass, SwIndustryMember, SwIndustryMemberPeriod
+from app.models.sw_industry import SwIndustryClass, SwIndustryMemberPeriod
 from app.models.watchlist import UserWatchlist, UserWatchlistItem
+from app.repositories import cross_section_repo
 from app.schemas.strategy import (
     StrategyBacktestIn,
     StrategyBacktestOut,
@@ -195,31 +194,7 @@ async def delete_strategy(
     return {"deleted": True, "id": strategy_id}
 
 
-# ── Shared DB Loaders ─────────────────────────────────────────────────────────
-
-
-def _build_l1_name_map(classes: Sequence[SwIndustryClass]) -> dict[str, str]:
-    by_code = {c.industry_code: c for c in classes}
-    out: dict[str, str] = {}
-    for code, node in by_code.items():
-        cur: SwIndustryClass | None = node
-        for _ in range(4):
-            if cur is None:
-                break
-            if cur.level == 1:
-                out[code] = cur.industry_name
-                break
-            cur = by_code.get(cur.parent_code) if cur.parent_code else None
-    return out
-
-
-async def _load_sw_l1_by_symbol(db: AsyncSession) -> dict[str, str]:
-    classes = (await db.execute(select(SwIndustryClass))).scalars().all()
-    l1_map = _build_l1_name_map(classes)
-    members = (
-        await db.execute(select(SwIndustryMember.symbol, SwIndustryMember.industry_code))
-    ).all()
-    return {str(sym): l1_map[code] for sym, code in members if code in l1_map}
+# ── Shared Regime / Sentiment / Regulatory Helpers ────────────────────────────
 
 
 def _read_regime_snapshot(
@@ -309,84 +284,6 @@ async def _load_user_watchlist_symbols(db: AsyncSession, user_id: uuid.UUID | st
         return []
 
 
-async def _load_dossier_red_flags(
-    db: AsyncSession, as_of: date
-) -> tuple[dict[int, float], set[int]]:
-    """Return (latest_pledge_ratio_by_sid, non_std_audit_sids) gracefully."""
-    pledge_by_sid: dict[int, float] = {}
-    non_std_audit_sids: set[int] = set()
-    try:
-        p_stmt = (
-            select(CompanyPledgeStat.stock_id, CompanyPledgeStat.pledge_ratio)
-            .where(
-                CompanyPledgeStat.end_date <= as_of,
-                CompanyPledgeStat.pledge_ratio.is_not(None),
-            )
-            .distinct(CompanyPledgeStat.stock_id)
-            .order_by(CompanyPledgeStat.stock_id, CompanyPledgeStat.end_date.desc())
-        )
-        for sid, pr in (await db.execute(p_stmt)).all():
-            if pr is not None:
-                pledge_by_sid[int(sid)] = float(pr)
-    except Exception:
-        logger.debug("CompanyPledgeStat unavailable; skipping pledge red-flag filter")
-    try:
-        a_stmt = (
-            select(CompanyAuditOpinion.stock_id, CompanyAuditOpinion.audit_result)
-            .where(
-                func.coalesce(CompanyAuditOpinion.ann_date, CompanyAuditOpinion.end_date) <= as_of,
-            )
-            .distinct(CompanyAuditOpinion.stock_id)
-            .order_by(CompanyAuditOpinion.stock_id, CompanyAuditOpinion.end_date.desc())
-        )
-        for sid, res in (await db.execute(a_stmt)).all():
-            if res and "标准无保留" not in str(res):
-                non_std_audit_sids.add(int(sid))
-    except Exception:
-        logger.debug("CompanyAuditOpinion unavailable; skipping audit red-flag filter")
-    return pledge_by_sid, non_std_audit_sids
-
-
-async def _load_native_60d_features(
-    db: AsyncSession, as_of: date
-) -> dict[int, tuple[float | None, float | None, bool | None, float | None]]:
-    """Compute 20D avg amount (yi) + 60D R2, MA20>MA60, and annualized vol natively in Postgres."""
-    sql = text(
-        """
-        WITH d60 AS (
-            SELECT trade_date, row_number() OVER (ORDER BY trade_date ASC) AS rn
-            FROM (
-                SELECT DISTINCT trade_date FROM daily_quotes
-                WHERE trade_date <= :as_of
-                ORDER BY trade_date DESC LIMIT 60
-            ) t
-        )
-        SELECT
-            q.stock_id,
-            avg(q.amount) FILTER (WHERE d.rn > 40) / 100000.0 AS avg_amount_yi,
-            regr_r2((q.close * coalesce(q.adj_factor, 1))::float8, d.rn::float8) AS trend_r2,
-            (avg(q.close * coalesce(q.adj_factor, 1)) FILTER (WHERE d.rn > 40)
-             > avg(q.close * coalesce(q.adj_factor, 1))) AS ma_bullish,
-            stddev_samp(q.pct_chg::float8 / 100.0) * sqrt(252.0) AS annual_vol
-        FROM daily_quotes q
-        JOIN d60 d ON d.trade_date = q.trade_date
-        WHERE q.trade_date >= (SELECT min(trade_date) FROM d60)
-          AND q.trade_date <= :as_of
-          AND q.close > 0
-        GROUP BY q.stock_id
-        """
-    )
-    out: dict[int, tuple[float | None, float | None, bool | None, float | None]] = {}
-    for r in (await db.execute(sql, {"as_of": as_of})).all():
-        out[int(r.stock_id)] = (
-            float(r.avg_amount_yi) if r.avg_amount_yi is not None else None,
-            float(r.trend_r2) if r.trend_r2 is not None else None,
-            bool(r.ma_bullish) if r.ma_bullish is not None else None,
-            float(r.annual_vol) if r.annual_vol is not None else None,
-        )
-    return out
-
-
 async def _get_or_load_daily_snapshot(
     db: AsyncSession, cache: CacheClient, as_of: date, unlock_days: int
 ) -> _DailySnapshotBundle:
@@ -412,7 +309,7 @@ async def _get_or_load_daily_snapshot(
 
         # Always compute native 60D Postgres features (covers avg_amount_yi + fallback when
         # stock_features is not yet materialized, returning only ~5.5k rows in ~0.5s once/day)
-        native_60d = await _load_native_60d_features(db, as_of)
+        native_60d = await cross_section_repo.load_native_60d_features(db, as_of)
 
         core_stmt = (
             select(
@@ -456,61 +353,17 @@ async def _get_or_load_daily_snapshot(
         core_rows = (await db.execute(core_stmt)).all()
 
         # Single PIT query for both ROE and OCF/NetProfit (bounded to recent 550d reports)
-        ann_expr = func.coalesce(FinancialReportVersion.f_ann_date, FinancialReportVersion.ann_date)
-        fin_stmt = (
-            select(
-                FinancialMetric.stock_id,
-                FinancialMetric.metric_key,
-                FinancialMetric.value,
-                ann_expr.label("ann_date"),
-            )
-            .join(
-                FinancialReportVersion,
-                FinancialMetric.report_version_id == FinancialReportVersion.id,
-            )
-            .where(
-                FinancialMetric.metric_key.in_(("roe", "ocf_to_net_profit")),
-                FinancialMetric.value.is_not(None),
-                ann_expr.is_not(None),
-                ann_expr <= as_of,
-                FinancialReportVersion.end_date >= as_of - timedelta(days=550),
-            )
-            .distinct(FinancialMetric.stock_id, FinancialMetric.metric_key)
-            .order_by(
-                FinancialMetric.stock_id,
-                FinancialMetric.metric_key,
-                FinancialReportVersion.end_date.desc(),
-                ann_expr.desc(),
-                FinancialReportVersion.id.desc(),
-            )
+        pit_metrics = await cross_section_repo.load_latest_pit_metrics(
+            db, as_of, ("roe", "ocf_to_net_profit"), lookback_days=550
         )
-        roe_by_sid: dict[int, tuple[float, date]] = {}
-        ocf_by_sid: dict[int, float] = {}
-        for sid, mkey, val, ann in (await db.execute(fin_stmt)).all():
-            s_id = int(sid)
-            if mkey == "roe":
-                roe_by_sid[s_id] = (float(val), ann)
-            elif mkey == "ocf_to_net_profit":
-                ocf_by_sid[s_id] = float(val)
 
-        sw_l1_by_sym = await _load_sw_l1_by_symbol(db)
-        pledge_by_sid, non_std_audit_sids = await _load_dossier_red_flags(db, as_of)
-
-        unlock_ts_codes: set[str] = set()
-        if unlock_days > 0:
-            unlock_end = as_of + timedelta(days=unlock_days)
-            unlock_ts_codes = {
-                str(tc)
-                for tc in (
-                    await db.execute(
-                        select(ShareFloat.ts_code)
-                        .where(ShareFloat.float_date > as_of, ShareFloat.float_date <= unlock_end)
-                        .distinct()
-                    )
-                )
-                .scalars()
-                .all()
-            }
+        sw_l1_by_sym = await cross_section_repo.load_sw_l1_by_symbol(db)
+        pledge_by_sid, non_std_audit_sids = await cross_section_repo.load_dossier_red_flags(
+            db, as_of
+        )
+        unlock_ts_codes = await cross_section_repo.load_upcoming_unlock_ts_codes(
+            db, as_of, unlock_days
+        )
         reg_symbols = await _load_regulatory_symbols(cache)
 
         rows: list[StockSnapshotRow] = []
@@ -528,7 +381,8 @@ async def _get_or_load_daily_snapshot(
                 if r.q_close is not None
                 else (float(r.db_close) if r.db_close is not None else None)
             )
-            roe_entry = roe_by_sid.get(sid_i)
+            roe_entry = pit_metrics.get((sid_i, "roe"))
+            ocf_entry = pit_metrics.get((sid_i, "ocf_to_net_profit"))
             sid_by_symbol[sym] = sid_i
             if r.total_mv is not None and float(r.total_mv) > 0:
                 mv_entries.append((sw_l1, float(r.total_mv)))
@@ -563,7 +417,7 @@ async def _get_or_load_daily_snapshot(
                     ),
                     has_upcoming_unlock=ts_code in unlock_ts_codes,
                     is_regulatory_anomaly=sym in reg_symbols,
-                    ocf_to_net_profit=ocf_by_sid.get(sid_i),
+                    ocf_to_net_profit=ocf_entry[0] if ocf_entry else None,
                     pledge_ratio_pct=pledge_by_sid.get(sid_i),
                     has_non_std_audit=sid_i in non_std_audit_sids,
                 )
@@ -818,7 +672,7 @@ async def backtest_strategy(
 
         # 2. SCD2 SW industry periods (fallback to SwIndustryMember if SCD2 empty)
         classes = (await db.execute(select(SwIndustryClass))).scalars().all()
-        l1_map = _build_l1_name_map(classes)
+        l1_map = cross_section_repo.build_l1_name_map(classes)
         scd2_rows = (
             await db.execute(
                 select(
@@ -835,7 +689,7 @@ async def backtest_strategy(
                 scd2_by_sym.setdefault(str(sym), []).append((ef, et, l1_map[code]))
         static_sw = {}
         if not scd2_by_sym:
-            static_sw = await _load_sw_l1_by_symbol(db)
+            static_sw = await cross_section_repo.load_sw_l1_by_symbol(db)
 
         def _sw_on_date(sym: str, d: date) -> str | None:
             periods = scd2_by_sym.get(sym)
@@ -962,7 +816,7 @@ async def backtest_strategy(
                 ocf_vals_by_sid.setdefault(s_id, []).append(float(val))
 
         pledge_by_sid, non_std_audit_sids = (
-            await _load_dossier_red_flags(db, end_date)
+            await cross_section_repo.load_dossier_red_flags(db, end_date)
             if payload.config.universe.exclude_company_red_flags
             else ({}, set())
         )

@@ -181,6 +181,19 @@ async def _run_data_quality(day: date) -> None:
         await _alert_job_failure("data_quality", RuntimeError("; ".join(blk)))
 
 
+async def _materialize_stock_features(day: date) -> None:
+    from app.core import database
+    from app.services import feature_service
+
+    try:
+        async with database.async_session_factory() as db:
+            count = await feature_service.materialize_stock_features_for_date(db, day)
+            await db.commit()
+        logger.info("stock_features materialize done for %s: %d rows", day, count)
+    except Exception:
+        logger.warning("stock_features materialize failed for %s", day, exc_info=True)
+
+
 async def reconcile_market_data_job(*, job_ids: str | tuple[str, ...] = RECONCILE_JOB_IDS) -> None:
     res = await _run_reconcile(only=None, job_ids=job_ids)
     day = _res_day(res)
@@ -190,6 +203,7 @@ async def reconcile_market_data_job(*, job_ids: str | tuple[str, ...] = RECONCIL
     await _refresh_limit_up_facts()
     if day is not None:
         await _run_data_quality(day)
+        await _materialize_stock_features(day)
 
 
 async def _run_panorama_for_day(day: date | None) -> None:
