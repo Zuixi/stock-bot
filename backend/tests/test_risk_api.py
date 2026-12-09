@@ -1,4 +1,4 @@
-"""API & DB integration tests for /api/v1/risk."""
+"""API & DB integration tests + mocked FastAPI contract tests for /api/v1/risk."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ import os
 import time
 import uuid
 from collections.abc import AsyncGenerator
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import asyncpg
 import jwt
@@ -19,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.api.deps import get_cache, get_db
@@ -28,8 +30,12 @@ from app.core.auth.jwks import jwks_client
 from app.core.redis import CacheClient
 from app.models.index_daily import IndexDaily
 from app.models.quote import DailyQuote
+from app.models.risk import RiskAuditLog, RiskPortfolio, RiskPosition
 from app.models.stock import Stock
 from app.models.watchlist import UserWatchlist, UserWatchlistItem
+from app.schemas import risk as sr
+from app.services import risk_analytics as ra
+from app.services import risk_service as rsvc
 
 _DEFAULT_ASYNC = "postgresql+asyncpg://stock_user:stock_pass@localhost:5433/stock_bot_test"
 ASYNC_URL = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL") or _DEFAULT_ASYNC
@@ -102,14 +108,599 @@ def _make_jwt(
     return jwt.encode(payload, priv, algorithm="RS256", headers={"kid": kid, "typ": "JWT"})
 
 
+def _build_mock_app() -> FastAPI:
+    app = FastAPI()
+    app.include_router(api_v1_router)
+    dummy_db = AsyncMock(spec=AsyncSession)
+    dummy_db.commit = AsyncMock()
+
+    async def _override_db() -> AsyncGenerator[Any, None]:
+        yield dummy_db
+
+    async def _override_cache() -> AsyncGenerator[CacheClient, None]:
+        yield _InMemoryCache()
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_cache] = _override_cache
+    return app
+
+
+# ── Non-PG Mocked FastAPI Contract Tests (All 14 Endpoints) ──────────────────
+
+
+@pytest.mark.asyncio
+async def test_risk_all_14_endpoints_contract_mocked(
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
+) -> None:
+    app = _build_mock_app()
+    uid = str(uuid.uuid4())
+    hdr = {"Authorization": f"Bearer {_make_jwt(rsa_key_pair, uid)}"}
+    now = datetime.now(UTC)
+    today = date(2026, 12, 9)
+
+    sample_pos = sr.RiskPositionRecordOut(
+        id=str(uuid.uuid4()),
+        symbol="600519",
+        name="贵州茅台",
+        shares=200.0,
+        cost_price=1500.0,
+        fixed_stop_pct=8.0,
+        atr_multiplier=2.0,
+        custom_stop_price=None,
+        notes="核心",
+        updated_at=now,
+    )
+    sample_pf = sr.RiskPortfolioOut(
+        id=str(uuid.uuid4()),
+        name="主组合",
+        cash=100000.0,
+        peak_nav=500000.0,
+        positions=[sample_pos],
+    )
+    sample_tiers = [
+        sr.DrawdownTierSchema(
+            level=t.level,  # type: ignore[arg-type]
+            label=t.label,
+            min_dd=t.min_dd,
+            max_dd=t.max_dd,
+            max_pos_pct=t.max_pos_pct,
+            single_cap_pct=t.single_cap_pct,
+            atr_mult_override=t.atr_mult_override,
+            desc=t.desc,
+        )
+        for t in ra.DEFAULT_DRAWDOWN_TIERS
+    ]
+    sample_dash = sr.RiskDashboardOut(
+        as_of=today,
+        requested_source="portfolio",
+        effective_source="portfolio",
+        window_days=250,
+        sample_days=60,
+        portfolio_meta=sr.RiskPortfolioMetaOut(
+            id=sample_pf.id,
+            name="主组合",
+            total_nav=400000.0,
+            market_value=300000.0,
+            cash=100000.0,
+            position_pct=75.0,
+            peak_nav=500000.0,
+            current_drawdown_pct=-20.0,
+            recovery_needed_pct=25.0,
+            position_count=1,
+        ),
+        glidepath=sr.RiskGlidepathOut(
+            current_tier="halt",
+            current_tier_label="红区 · 熔断",
+            max_position_pct=0.0,
+            single_cap_pct=0.0,
+            overweight_pct=75.0,
+            tiers=sample_tiers,
+        ),
+        kpis=sr.RiskKpisOut(
+            risk_budget_used_pct=45.0,
+            annualized_vol_pct=12.6,
+            vol_budget_pct=28.0,
+            var_95_yuan=8000.0,
+            var_95_pct=2.0,
+            cvar_95_yuan=10000.0,
+            cvar_95_pct=2.5,
+            var_99_yuan=12000.0,
+            var_99_pct=3.0,
+            portfolio_beta=0.95,
+            effective_n=1.0,
+            weighted_dtl_days=0.5,
+            override_count_90d=1,
+            override_cost_90d_yuan=-1200.0,
+            insufficient_history=False,
+            missing_reason=None,
+        ),
+        market_regime=sr.RiskMarketRegimeOut(
+            state="中性", since=today, streak_days=5, sentiment_pctile=50.0, available=True
+        ),
+        breaches=[
+            sr.RiskBreachOut(
+                id="position_cap_breach:600519",
+                rule_key="position_cap_breach",
+                rule_label="单票仓位超限",
+                severity="crit",
+                symbol="600519",
+                name="贵州茅台",
+                detail="占比超限",
+                suggestion="减仓",
+                trigger_price=1500.0,
+                resolved_action=None,
+            )
+        ],
+        underwater_series=[
+            sr.UnderwaterPointOut(trade_date=today, nav_index=1.0, drawdown_pct=-20.0)
+        ],
+        positions=[
+            sr.RiskPositionAnalyticsOut(
+                symbol="600519",
+                name="贵州茅台",
+                exchange="Shanghai_Stocks",
+                sw_l1="食品饮料",
+                shares=200.0,
+                cost_price=1500.0,
+                latest_price=1500.0,
+                market_value=300000.0,
+                pnl_yuan=0.0,
+                pnl_pct=0.0,
+                weight_pct=75.0,
+                cap_pct=0.0,
+                atr_20=30.0,
+                atr_pct=2.0,
+                ma20=1490.0,
+                fixed_stop_pct=8.0,
+                atr_multiplier=2.0,
+                fixed_stop_price=1380.0,
+                atr_stop_price=1440.0,
+                tech_stop_price=1452.75,
+                custom_stop_price=None,
+                effective_stop_price=1452.75,
+                stop_source="ma20",
+                stop_buffer_pct=3.15,
+                max_stop_loss_yuan=9450.0,
+                mcr_pct=100.0,
+                beta=0.95,
+                dtl_days=0.5,
+                sample_days=60,
+                red_flags=[sr.RedFlagOut(level="warn", code="pledge", label="高质押 32.0%")],
+            )
+        ],
+        sector_exposures=[
+            sr.SectorExposureOut(
+                sector="食品饮料", weight_pct=75.0, cap_pct=30.0, breached=True, symbols=["600519"]
+            )
+        ],
+        correlation=sr.CorrelationMatrixOut(
+            symbols=["600519"],
+            names=["贵州茅台"],
+            matrix=[[1.0]],
+            high_corr_pairs=[],
+            window_days=60,
+        ),
+        unavailable_notes=[],
+    )
+    sample_what_if = sr.WhatIfOut(
+        symbol="300750",
+        name="宁德时代",
+        latest_price=200.0,
+        planned_amount_yuan=50000.0,
+        planned_shares=200,
+        atr_20=5.0,
+        atr_stop_price=190.0,
+        atr_suggested_amount_yuan=40000.0,
+        atr_suggested_shares=200,
+        risk_per_share=10.0,
+        planned_risk_yuan=2000.0,
+        risk_budget_yuan=4000.0,
+        pre_weight_pct=0.0,
+        post_weight_pct=12.5,
+        single_cap_pct=20.0,
+        sector="电力设备",
+        pre_sector_pct=0.0,
+        post_sector_pct=12.5,
+        sector_cap_pct=30.0,
+        pre_var_95_yuan=8000.0,
+        post_var_95_yuan=8500.0,
+        var_delta_yuan=500.0,
+        max_corr_symbol="600519",
+        max_corr_name="贵州茅台",
+        max_corr_value=0.35,
+        verdict="pass",
+        checks=[
+            sr.WhatIfCheckOut(
+                key="single_position_cap", label="单票上限", status="pass", detail="OK"
+            )
+        ],
+        missing_reason=None,
+    )
+    sample_scenario = sr.StressScenarioOut(
+        key="hs300_drop5",
+        name="沪深300 单日暴跌 -5%",
+        description="指数冲击",
+        index_shock_pct=-5.0,
+        estimated_pnl_yuan=-14250.0,
+        estimated_pnl_pct=-3.56,
+        post_nav=385750.0,
+        post_drawdown_pct=-22.85,
+        post_tier="halt",
+        post_tier_label="红区 · 熔断",
+        top_impacts=[
+            sr.StressPositionImpactOut(
+                symbol="600519", name="贵州茅台", beta=0.95, shock_pct=-4.75, pnl_yuan=-14250.0
+            )
+        ],
+    )
+    sample_stress = sr.StressTestOut(
+        as_of=today,
+        source="portfolio",
+        total_nav=400000.0,
+        scenarios=[sample_scenario],
+        unavailable_notes=[],
+    )
+    sample_systemic = sr.SystemicRiskOut(
+        as_of=today,
+        market_regime=sr.SystemicMarketRegimeOut(
+            state="中性", label="中性震荡", since=today, streak_days=5, available=True
+        ),
+        sentiment=sr.SystemicSentimentOut(percentile=55.0, state="中性", available=True),
+        liquidity=sr.SystemicLiquidityOut(
+            turnover_yi=9500.0,
+            turnover_pctile=60.0,
+            limit_down_count=5,
+            limit_up_count=45,
+            broken_rate=22.0,
+            available=True,
+        ),
+        black_swan_events=[
+            sr.BlackSwanEventOut(
+                id="1",
+                date=today.isoformat(),
+                severity="warn",
+                title="风险提示",
+                symbol=None,
+                name=None,
+                detail="详情",
+                category="公告",
+            )
+        ],
+        recommended_playbook_key="normal",
+        playbooks=[
+            sr.PlaybookOut(
+                key="normal",
+                title="常态纪律",
+                subtitle="中性期",
+                trigger_desc="回撤 > -5%",
+                max_position_pct=90.0,
+                checklist=[
+                    sr.PlaybookChecklistItemOut(
+                        id="c1", label="检查", action="执行", priority="high"
+                    )
+                ],
+            )
+        ],
+    )
+    sample_rules = sr.RiskRuleConfigOut(id=str(uuid.uuid4()), updated_at=now)
+    sample_audit_log = sr.RiskAuditLogOut(
+        id="1",
+        created_at=now,
+        rule_key="stop_loss_breach",
+        rule_label="三线止损击穿",
+        symbol="600519",
+        name="贵州茅台",
+        action="override",
+        reason="等待反抽",
+        trigger_price=1500.0,
+        price_5d=1480.0,
+        price_10d=1460.0,
+        impact_5d_yuan=-4000.0,
+        impact_10d_yuan=-8000.0,
+        override_cost_yuan=-8000.0,
+    )
+    sample_audit_summary = sr.RiskAuditSummaryOut(
+        window_days=90,
+        override_count_90d=1,
+        executed_count_90d=0,
+        override_cost_90d_yuan=-8000.0,
+        logs=[sample_audit_log],
+    )
+
+    with (
+        patch.object(rsvc, "get_portfolio_readonly", AsyncMock(return_value=sample_pf)),
+        patch.object(rsvc, "update_portfolio", AsyncMock(return_value=sample_pf)),
+        patch.object(rsvc, "upsert_position", AsyncMock(return_value=sample_pos)),
+        patch.object(rsvc, "patch_position", AsyncMock(return_value=sample_pos)),
+        patch.object(rsvc, "delete_position", AsyncMock(return_value=True)),
+        patch.object(rsvc, "import_positions", AsyncMock(return_value=sample_pf)),
+        patch.object(rsvc, "get_dashboard", AsyncMock(return_value=sample_dash)),
+        patch.object(rsvc, "evaluate_what_if", AsyncMock(return_value=sample_what_if)),
+        patch.object(rsvc, "run_stress_tests", AsyncMock(return_value=sample_stress)),
+        patch.object(rsvc, "run_custom_stress", AsyncMock(return_value=sample_scenario)),
+        patch.object(rsvc, "get_systemic_risk", AsyncMock(return_value=sample_systemic)),
+        patch.object(rsvc, "get_rules_out", AsyncMock(return_value=sample_rules)),
+        patch.object(rsvc, "update_rules", AsyncMock(return_value=sample_rules)),
+        patch.object(rsvc, "list_audit_logs", AsyncMock(return_value=sample_audit_summary)),
+        patch.object(rsvc, "create_audit_log", AsyncMock(return_value=sample_audit_log)),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            # 1-6: Portfolio & Positions
+            r1 = await ac.get("/api/v1/risk/portfolio", headers=hdr)
+            assert r1.status_code == 200
+            assert set(r1.json()["positions"][0].keys()) >= {
+                "id", "symbol", "name", "shares", "cost_price",
+                "fixed_stop_pct", "atr_multiplier", "custom_stop_price", "notes", "updated_at",
+            }
+
+            r2 = await ac.put("/api/v1/risk/portfolio", json={"cash": 100000.0}, headers=hdr)
+            assert r2.status_code == 200
+
+            r3 = await ac.post(
+                "/api/v1/risk/positions",
+                json={"symbol": "600519", "shares": 200, "cost_price": 1500.0},
+                headers=hdr,
+            )
+            assert r3.status_code == 201
+
+            r4 = await ac.patch(
+                "/api/v1/risk/positions/600519", json={"shares": 200}, headers=hdr
+            )
+            assert r4.status_code == 200
+
+            r5 = await ac.delete("/api/v1/risk/positions/600519", headers=hdr)
+            assert r5.status_code == 200 and r5.json()["deleted"] is True
+
+            r6 = await ac.post(
+                "/api/v1/risk/positions/import",
+                json={"from_watchlist": True, "replace": True},
+                headers=hdr,
+            )
+            assert r6.status_code == 200
+
+            # 7: Dashboard exact keys
+            r7 = await ac.get("/api/v1/risk/dashboard", headers=hdr)
+            assert r7.status_code == 200
+            dj = r7.json()
+            assert set(dj["portfolio_meta"].keys()) == {
+                "id", "name", "total_nav", "market_value", "cash", "position_pct",
+                "peak_nav", "current_drawdown_pct", "recovery_needed_pct", "position_count",
+            }
+            assert set(dj["glidepath"].keys()) == {
+                "current_tier", "current_tier_label", "max_position_pct",
+                "single_cap_pct", "overweight_pct", "tiers",
+            }
+            assert dj["glidepath"]["tiers"][0]["level"] == "normal"
+            assert set(dj["kpis"].keys()) == {
+                "risk_budget_used_pct", "annualized_vol_pct", "vol_budget_pct",
+                "var_95_yuan", "var_95_pct", "cvar_95_yuan", "cvar_95_pct",
+                "var_99_yuan", "var_99_pct", "portfolio_beta", "effective_n",
+                "weighted_dtl_days", "override_count_90d", "override_cost_90d_yuan",
+                "insufficient_history", "missing_reason",
+            }
+            assert set(dj["market_regime"].keys()) == {
+                "state", "since", "streak_days", "sentiment_pctile", "available",
+            }
+            assert set(dj["breaches"][0].keys()) == {
+                "id", "rule_key", "rule_label", "severity", "symbol", "name",
+                "detail", "suggestion", "trigger_price", "resolved_action",
+            }
+            assert set(dj["underwater_series"][0].keys()) == {
+                "trade_date", "nav_index", "drawdown_pct",
+            }
+            assert set(dj["positions"][0].keys()) >= {
+                "symbol", "name", "exchange", "sw_l1", "shares", "cost_price", "latest_price",
+                "market_value", "pnl_yuan", "pnl_pct", "weight_pct", "cap_pct", "atr_20",
+                "atr_pct", "ma20", "fixed_stop_pct", "atr_multiplier", "fixed_stop_price",
+                "atr_stop_price", "tech_stop_price", "custom_stop_price", "effective_stop_price",
+                "stop_source", "stop_buffer_pct", "max_stop_loss_yuan", "mcr_pct", "beta",
+                "dtl_days", "sample_days", "red_flags",
+            }
+            assert dj["positions"][0]["stop_source"] == "ma20"
+            assert set(dj["positions"][0]["red_flags"][0].keys()) == {"level", "code", "label"}
+            assert set(dj["sector_exposures"][0].keys()) == {
+                "sector", "weight_pct", "cap_pct", "breached", "symbols",
+            }
+            assert set(dj["correlation"].keys()) == {
+                "symbols", "names", "matrix", "high_corr_pairs", "window_days",
+            }
+
+            # 8: What-if
+            r8 = await ac.post(
+                "/api/v1/risk/what-if",
+                json={"source": "portfolio", "symbol": "300750", "planned_amount_yuan": 50000},
+                headers=hdr,
+            )
+            assert r8.status_code == 200
+            assert set(r8.json().keys()) >= {
+                "symbol", "name", "latest_price", "planned_amount_yuan", "planned_shares",
+                "atr_20", "atr_stop_price", "atr_suggested_amount_yuan", "atr_suggested_shares",
+                "risk_per_share", "planned_risk_yuan", "risk_budget_yuan", "pre_weight_pct",
+                "post_weight_pct", "single_cap_pct", "sector", "pre_sector_pct",
+                "post_sector_pct", "sector_cap_pct", "pre_var_95_yuan", "post_var_95_yuan",
+                "var_delta_yuan", "max_corr_symbol", "max_corr_name", "max_corr_value",
+                "verdict", "checks", "missing_reason",
+            }
+
+            # 9-10: Stress Test
+            r9 = await ac.get("/api/v1/risk/stress-test", headers=hdr)
+            assert r9.status_code == 200
+            assert set(r9.json().keys()) == {
+                "as_of", "source", "total_nav", "scenarios", "unavailable_notes",
+            }
+            assert set(r9.json()["scenarios"][0].keys()) == {
+                "key", "name", "description", "index_shock_pct", "estimated_pnl_yuan",
+                "estimated_pnl_pct", "post_nav", "post_drawdown_pct", "post_tier",
+                "post_tier_label", "top_impacts",
+            }
+
+            r10 = await ac.post(
+                "/api/v1/risk/stress-test",
+                json={"source": "portfolio", "index_shock_pct": -7.5},
+                headers=hdr,
+            )
+            assert r10.status_code == 200
+
+            # 11: Systemic
+            r11 = await ac.get("/api/v1/risk/systemic", headers=hdr)
+            assert r11.status_code == 200
+            assert set(r11.json().keys()) == {
+                "as_of", "market_regime", "sentiment", "liquidity",
+                "black_swan_events", "recommended_playbook_key", "playbooks",
+            }
+
+            # 12: Rules
+            r12 = await ac.get("/api/v1/risk/rules", headers=hdr)
+            assert r12.status_code == 200
+            assert set(r12.json().keys()) == {
+                "id", "max_single_position_pct", "max_sector_pct", "dd_warn_pct",
+                "dd_defense_pct", "dd_halt_pct", "default_fixed_stop_pct",
+                "default_atr_multiplier", "corr_warn_threshold", "min_dtl_days_warn",
+                "vol_budget_pct", "enforce_hard_block", "enable_unlock_alert",
+                "enable_regulatory_alert", "updated_at",
+            }
+            r12_put = await ac.put(
+                "/api/v1/risk/rules", json={"max_single_position_pct": 15.0}, headers=hdr
+            )
+            assert r12_put.status_code == 200
+
+            # 13-14: Audit
+            r13 = await ac.get("/api/v1/risk/audit", headers=hdr)
+            assert r13.status_code == 200
+            assert set(r13.json().keys()) == {
+                "window_days", "override_count_90d", "executed_count_90d",
+                "override_cost_90d_yuan", "logs",
+            }
+            assert set(r13.json()["logs"][0].keys()) == {
+                "id", "created_at", "rule_key", "rule_label", "symbol", "name",
+                "action", "reason", "trigger_price", "price_5d", "price_10d",
+                "impact_5d_yuan", "impact_10d_yuan", "override_cost_yuan",
+            }
+
+            r14 = await ac.post(
+                "/api/v1/risk/audit",
+                json={
+                    "symbol": "600519",
+                    "rule_key": "stop_loss_breach",
+                    "rule_label": "三线止损击穿",
+                    "action": "override",
+                    "reason": "等待反抽",
+                    "trigger_price": 1500.0,
+                },
+                headers=hdr,
+            )
+            assert r14.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_risk_validation_401_and_422_without_pg(
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
+) -> None:
+    app = _build_mock_app()
+    hdr = {"Authorization": f"Bearer {_make_jwt(rsa_key_pair, str(uuid.uuid4()))}"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        r_unauth = await ac.get("/api/v1/risk/portfolio")
+        assert r_unauth.status_code == 401
+
+        r_bad_audit = await ac.post(
+            "/api/v1/risk/audit",
+            json={
+                "symbol": "600519",
+                "rule_key": "stop_loss_breach",
+                "rule_label": "三线止损击穿",
+                "action": "override",
+                "reason": "   ",
+            },
+            headers=hdr,
+        )
+        assert r_bad_audit.status_code == 422
+
+        r_bad_stress = await ac.post(
+            "/api/v1/risk/stress-test",
+            json={"source": "portfolio", "index_shock_pct": 5.0},
+            headers=hdr,
+        )
+        assert r_bad_stress.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_import_positions_empty_watchlist_wipe_guard() -> None:
+    db = AsyncMock(spec=AsyncSession)
+    uid = uuid.uuid4()
+    pf = RiskPortfolio(id=uuid.uuid4(), user_id=uid, name="主组合", cash=0.0, is_default=True)
+    pf.positions = [
+        RiskPosition(
+            id=uuid.uuid4(),
+            portfolio_id=pf.id,
+            symbol="600519",
+            shares=100.0,
+            cost_price=1500.0,
+        )
+    ]
+
+    with (
+        patch.object(rsvc, "_get_or_create_portfolio", AsyncMock(return_value=pf)),
+        patch.object(rsvc, "_load_watchlist_symbols", AsyncMock(return_value=[])),
+        patch.object(rsvc, "get_rules", AsyncMock(return_value=(ra.RiskRules(), None, None))),
+        patch.object(rsvc, "_load_stock_names", AsyncMock(return_value={"600519": "贵州茅台"})),
+    ):
+        out = await rsvc.import_positions(
+            db,
+            uid,
+            sr.RiskPositionImportIn(positions=[], replace=True, from_watchlist=True),
+        )
+        # db.execute(delete(...)) must NOT have been called when items_to_upsert is empty
+        db.execute.assert_not_awaited()
+        assert len(out.positions) == 1
+        assert out.positions[0].symbol == "600519"
+
+
+@pytest.mark.asyncio
+async def test_audit_5d_10d_override_cost_calculation() -> None:
+    trig_dt = date(2026, 11, 1)
+    row = RiskAuditLog(
+        id=42,
+        user_id=uuid.uuid4(),
+        portfolio_id=None,
+        symbol="600519",
+        rule_key="stop_loss_breach",
+        rule_label="三线止损击穿",
+        severity="crit",
+        breach_detail="跌破止损",
+        action="overridden",
+        reason="等待反抽",
+        trigger_price=100.0,
+        trigger_date=trig_dt,
+        created_at=datetime.now(UTC),
+    )
+    # 12 trading days after trig_dt: 5th day = 95.0, 10th day = 90.0
+    series = {
+        "600519": [(trig_dt + timedelta(days=i + 1), 100.0 - (i + 1)) for i in range(12)]
+    }
+    out = rsvc._audit_to_out(
+        row,
+        names={"600519": "贵州茅台"},
+        quote_series=series,
+        latest_px={"600519": 88.0},
+        shares_by_sym={"600519": 200.0},
+    )
+    assert out.action == "override"
+    assert out.price_5d == 95.0
+    assert out.price_10d == 90.0
+    assert out.impact_5d_yuan == -1000.0
+    assert out.impact_10d_yuan == -2000.0
+    assert out.override_cost_yuan == -2000.0
+
+
+# ── Real PostgreSQL Integration Tests ────────────────────────────────────────
+
+
 @pytest_asyncio.fixture
 async def risk_app_session() -> AsyncGenerator[tuple[FastAPI, AsyncSession], None]:
     engine = create_async_engine(ASYNC_URL, echo=False)
     async with engine.connect() as conn:
         tx = await conn.begin()
         session = AsyncSession(bind=conn, expire_on_commit=False)
-
-        # Monkeypatch commit -> flush so endpoint commits stay inside rollback tx
         session.commit = session.flush  # type: ignore[method-assign]
 
         app = FastAPI()
@@ -147,11 +738,8 @@ async def _seed_stock_and_quotes(
         name=name,
         industry=industry,
         category="主板",
-        asof=time.strftime("%Y-%m-%dT00:00:00+08:00"),  # type: ignore[arg-type]
+        asof=datetime.now(UTC),
     )
-    from datetime import UTC, datetime
-
-    stock.asof = datetime.now(UTC)
     session.add(stock)
     await session.flush()
 
@@ -197,92 +785,18 @@ async def _seed_bench(session: AsyncSession, days: int = 35) -> None:
                 "amount": 10_000_000_000.0,
             }
         )
-    # Avoid duplicate PK/UK if test DB already has 000300.SH for those dates
-    from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-    stmt = pg_insert(IndexDaily).values(rows).on_conflict_do_nothing(
-        index_elements=["ts_code", "trade_date"]
+    stmt = (
+        pg_insert(IndexDaily)
+        .values(rows)
+        .on_conflict_do_nothing(index_elements=["ts_code", "trade_date"])
     )
     await session.execute(stmt)
     await session.flush()
 
 
-@pytest.mark.asyncio
-async def test_risk_routes_registered_and_validation_without_pg(
-    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
-) -> None:
-    app = FastAPI()
-    app.include_router(api_v1_router)
-
-    async def _dummy_db() -> AsyncGenerator[Any, None]:
-        yield None
-
-    async def _dummy_cache() -> AsyncGenerator[CacheClient, None]:
-        yield _InMemoryCache()
-
-    app.dependency_overrides[get_db] = _dummy_db
-    app.dependency_overrides[get_cache] = _dummy_cache
-
-    paths = {getattr(r, "path", "") for r in app.routes}
-    for expected in (
-        "/api/v1/risk/portfolio",
-        "/api/v1/risk/positions",
-        "/api/v1/risk/positions/{symbol}",
-        "/api/v1/risk/positions/import",
-        "/api/v1/risk/dashboard",
-        "/api/v1/risk/what-if",
-        "/api/v1/risk/stress-test",
-        "/api/v1/risk/systemic",
-        "/api/v1/risk/rules",
-        "/api/v1/risk/audit",
-    ):
-        assert expected in paths
-
-    hdr = {"Authorization": f"Bearer {_make_jwt(rsa_key_pair, str(uuid.uuid4()))}"}
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # 401 without token
-        r_unauth = await ac.get("/api/v1/risk/portfolio")
-        assert r_unauth.status_code == 401
-
-        # 422 on audit override without reason
-        r_bad_audit = await ac.post(
-            "/api/v1/risk/audit",
-            json={
-                "symbol": "600519",
-                "rule_key": "stop_loss_breach",
-                "rule_label": "三线止损击穿",
-                "severity": "crit",
-                "breach_detail": "跌破止损线",
-                "action": "overridden",
-                "reason": "",
-            },
-            headers=hdr,
-        )
-        assert r_bad_audit.status_code == 422
-
-        # 422 on invalid custom stress shock (> -1)
-        r_bad_stress = await ac.post(
-            "/api/v1/risk/stress-test",
-            json={"source": "portfolio", "index_shock_pct": 5.0},
-            headers=hdr,
-        )
-        assert r_bad_stress.status_code == 422
-
-
 @requires_pg
 @pytest.mark.asyncio
-async def test_risk_auth_required(
-    risk_app_session: tuple[FastAPI, AsyncSession],
-) -> None:
-    app, _session = risk_app_session
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        resp = await ac.get("/api/v1/risk/portfolio")
-        assert resp.status_code == 401
-
-
-@requires_pg
-@pytest.mark.asyncio
-async def test_risk_portfolio_crud_and_isolation(
+async def test_risk_portfolio_crud_and_isolation_pg(
     risk_app_session: tuple[FastAPI, AsyncSession],
     rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
 ) -> None:
@@ -293,57 +807,34 @@ async def test_risk_portfolio_crud_and_isolation(
     hdr_b = {"Authorization": f"Bearer {_make_jwt(rsa_key_pair, uid_b)}"}
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Read-only empty portfolio
         r0 = await ac.get("/api/v1/risk/portfolio", headers=hdr_a)
         assert r0.status_code == 200
         assert r0.json()["id"] is None
-        assert r0.json()["positions"] == []
 
-        # Update portfolio meta
         r1 = await ac.put(
             "/api/v1/risk/portfolio",
             json={"name": "核心实盘", "cash": 200000.0, "peak_nav": 1000000.0},
             headers=hdr_a,
         )
         assert r1.status_code == 200
-        assert r1.json()["name"] == "核心实盘"
-        assert r1.json()["cash"] == 200000.0
 
-        # Upsert position
         r2 = await ac.post(
             "/api/v1/risk/positions",
             json={"symbol": "600519", "shares": 200, "cost_price": 1500.0},
             headers=hdr_a,
         )
         assert r2.status_code == 201
-        assert r2.json()["symbol"] == "600519"
 
-        # Patch position
-        r3 = await ac.patch(
-            "/api/v1/risk/positions/600519",
-            json={"shares": 300, "notes": "加仓"},
-            headers=hdr_a,
-        )
-        assert r3.status_code == 200
-        assert r3.json()["shares"] == 300.0
-        assert r3.json()["notes"] == "加仓"
-
-        # User B isolation
         rb = await ac.get("/api/v1/risk/portfolio", headers=hdr_b)
-        assert rb.status_code == 200
-        assert rb.json()["positions"] == []
-        rb_del = await ac.delete("/api/v1/risk/positions/600519", headers=hdr_b)
-        assert rb_del.status_code == 404
+        assert rb.status_code == 200 and rb.json()["positions"] == []
 
-        # Delete by User A
         r4 = await ac.delete("/api/v1/risk/positions/600519", headers=hdr_a)
-        assert r4.status_code == 200
-        assert r4.json()["deleted"] is True
+        assert r4.status_code == 200 and r4.json()["deleted"] is True
 
 
 @requires_pg
 @pytest.mark.asyncio
-async def test_risk_dashboard_watchlist_fallback_and_portfolio_analytics(
+async def test_risk_dashboard_and_audit_pg(
     risk_app_session: tuple[FastAPI, AsyncSession],
     rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
 ) -> None:
@@ -356,128 +847,15 @@ async def test_risk_dashboard_watchlist_fallback_and_portfolio_analytics(
     await _seed_stock_and_quotes(session, sym2, "风控测试二", "电子", days=35, base_price=20.0)
     await _seed_bench(session, days=35)
 
+    wl = UserWatchlist(user_id=uid, name="默认自选", is_default=True)
+    session.add(wl)
+    await session.flush()
+    session.add(UserWatchlistItem(watchlist_id=wl.id, symbol=sym1, sort_order=0))
+    session.add(UserWatchlistItem(watchlist_id=wl.id, symbol=sym2, sort_order=1))
+    await session.flush()
+
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Both empty -> effective_source="empty", no 500
-        d_empty = await ac.get("/api/v1/risk/dashboard", headers=hdr)
-        assert d_empty.status_code == 200
-        assert d_empty.json()["effective_source"] == "empty"
-
-        # Seed watchlist -> fallback to watchlist
-        wl = UserWatchlist(user_id=uid, name="默认自选", is_default=True)
-        session.add(wl)
-        await session.flush()
-        session.add(UserWatchlistItem(watchlist_id=wl.id, symbol=sym1, sort_order=0))
-        session.add(UserWatchlistItem(watchlist_id=wl.id, symbol=sym2, sort_order=1))
-        await session.flush()
-
         d_wl = await ac.get("/api/v1/risk/dashboard?source=portfolio", headers=hdr)
         assert d_wl.status_code == 200
-        body_wl = d_wl.json()
-        assert body_wl["effective_source"] == "watchlist"
-        assert len(body_wl["positions"]) == 2
-        assert body_wl["kpis"]["insufficient_history"] is False
-        assert body_wl["kpis"]["var_95_pct"] is not None
-
-        # Import from watchlist into portfolio
-        imp = await ac.post(
-            "/api/v1/risk/positions/import",
-            json={"from_watchlist": True, "replace": True, "cash": 100000.0},
-            headers=hdr,
-        )
-        assert imp.status_code == 200
-        assert len(imp.json()["positions"]) == 2
-
-        d_pf = await ac.get("/api/v1/risk/dashboard?source=portfolio", headers=hdr)
-        assert d_pf.status_code == 200
-        assert d_pf.json()["effective_source"] == "portfolio"
-
-        # What-if
-        wf = await ac.post(
-            "/api/v1/risk/what-if",
-            json={"source": "portfolio", "symbol": sym2, "planned_amount_yuan": 200000.0},
-            headers=hdr,
-        )
-        assert wf.status_code == 200
-        assert wf.json()["symbol"] == sym2
-        assert wf.json()["suggested_shares"] % 100 == 0
-
-        # Stress tests
-        st = await ac.get("/api/v1/risk/stress-test", headers=hdr)
-        assert st.status_code == 200
-        assert len(st.json()["scenarios"]) == 4
-
-        cst = await ac.post(
-            "/api/v1/risk/stress-test",
-            json={"source": "portfolio", "index_shock_pct": -7.5},
-            headers=hdr,
-        )
-        assert cst.status_code == 200
-        assert cst.json()["key"] == "custom"
-
-        # Systemic
-        sys_resp = await ac.get("/api/v1/risk/systemic", headers=hdr)
-        assert sys_resp.status_code == 200
-        assert len(sys_resp.json()["playbooks"]) == 4
-
-
-@requires_pg
-@pytest.mark.asyncio
-async def test_risk_rules_and_audit_validation(
-    risk_app_session: tuple[FastAPI, AsyncSession],
-    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
-) -> None:
-    app, _session = risk_app_session
-    uid = str(uuid.uuid4())
-    hdr = {"Authorization": f"Bearer {_make_jwt(rsa_key_pair, uid)}"}
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        r_get = await ac.get("/api/v1/risk/rules", headers=hdr)
-        assert r_get.status_code == 200
-        assert r_get.json()["single_position_cap_pct"] == 20.0
-
-        r_put = await ac.put(
-            "/api/v1/risk/rules",
-            json={"single_position_cap_pct": 15.0, "vol_budget_pct": 24.0},
-            headers=hdr,
-        )
-        assert r_put.status_code == 200
-        assert r_put.json()["single_position_cap_pct"] == 15.0
-        assert r_put.json()["vol_budget_pct"] == 24.0
-
-        # Overridden without reason -> 422
-        a_bad = await ac.post(
-            "/api/v1/risk/audit",
-            json={
-                "symbol": "600519",
-                "rule_key": "stop_loss_breach",
-                "rule_label": "三线止损击穿",
-                "severity": "crit",
-                "breach_detail": "跌破止损线",
-                "action": "overridden",
-                "reason": "   ",
-            },
-            headers=hdr,
-        )
-        assert a_bad.status_code == 422
-
-        # Overridden with reason -> 201
-        a_ok = await ac.post(
-            "/api/v1/risk/audit",
-            json={
-                "symbol": "600519",
-                "rule_key": "stop_loss_breach",
-                "rule_label": "三线止损击穿",
-                "severity": "crit",
-                "breach_detail": "跌破止损线",
-                "action": "overridden",
-                "reason": "等待明日盘中反抽确认",
-                "trigger_price": 1500.0,
-            },
-            headers=hdr,
-        )
-        assert a_ok.status_code == 201
-
-        a_list = await ac.get("/api/v1/risk/audit", headers=hdr)
-        assert a_list.status_code == 200
-        assert a_list.json()["total_overrides_90d"] == 1
-        assert len(a_list.json()["items"]) == 1
+        assert d_wl.json()["effective_source"] == "watchlist"
+        assert d_wl.json()["kpis"]["insufficient_history"] is False

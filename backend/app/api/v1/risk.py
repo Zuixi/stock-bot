@@ -118,8 +118,7 @@ async def get_systemic(db: DbDep, _user: CurrentUserDep) -> sr.SystemicRiskOut:
 @router.get("/rules", response_model=sr.RiskRuleConfigOut)
 async def get_rules(db: DbDep, user: CurrentUserDep) -> sr.RiskRuleConfigOut:
     assert user.user_id is not None
-    rules, updated_at = await svc.get_rules(db, user.user_id)
-    return svc._rules_to_out(rules, updated_at)
+    return await svc.get_rules_out(db, user.user_id)
 
 
 @router.put("/rules", response_model=sr.RiskRuleConfigOut)
