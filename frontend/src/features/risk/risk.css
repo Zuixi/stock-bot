@@ -1,0 +1,521 @@
+.rk-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+/* Persistent Command Bar */
+.rk-cmdbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.rk-cmdbar__left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.rk-cmdbar__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rk-cmdbar__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rk-cmdbar__right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.rk-pill--accent {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-elevated));
+}
+
+.rk-pill--warn {
+  border-color: color-mix(in srgb, var(--sent-extreme-hot) 45%, var(--border));
+  color: var(--sent-extreme-hot);
+  background: color-mix(in srgb, var(--sent-extreme-hot) 10%, var(--bg-elevated));
+}
+
+.rk-pill--crit {
+  border-color: color-mix(in srgb, var(--up) 45%, var(--border));
+  color: var(--up);
+  background: color-mix(in srgb, var(--up) 10%, var(--bg-elevated));
+}
+
+.rk-pill--safe {
+  border-color: color-mix(in srgb, var(--down) 45%, var(--border));
+  color: var(--down);
+  background: color-mix(in srgb, var(--down) 10%, var(--bg-elevated));
+}
+
+/* Panels & Cards */
+.rk-panel {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  padding: 16px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.rk-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.rk-panel__title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.rk-panel__sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* KPI Grid */
+.rk-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1100px) {
+  .rk-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .rk-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rk-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.rk-kpi__label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rk-kpi__value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.rk-kpi__sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 4-Tier Glidepath Strip */
+.rk-glidepath {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 960px) {
+  .rk-glidepath {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.rk-tier {
+  position: relative;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rk-tier--active {
+  border-width: 2px;
+  background: var(--bg-elevated);
+}
+
+.rk-tier--active.rk-tier--normal {
+  border-color: var(--down);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--down) 14%, transparent);
+}
+
+.rk-tier--active.rk-tier--warn {
+  border-color: var(--sent-extreme-hot);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--sent-extreme-hot) 16%, transparent);
+}
+
+.rk-tier--active.rk-tier--defense {
+  border-color: var(--regime-hot);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--regime-hot) 16%, transparent);
+}
+
+.rk-tier--active.rk-tier--halt {
+  border-color: var(--up);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--up) 18%, transparent);
+}
+
+.rk-tier__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rk-tier__name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.rk-tier__range {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.rk-tier__caps {
+  font-size: 12px;
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+
+.rk-tier__desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* Split Grid Layouts */
+.rk-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.rk-grid-even {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 1080px) {
+  .rk-grid-2,
+  .rk-grid-even {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Breach Queue */
+.rk-breach-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rk-breach-item {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rk-breach-item--crit {
+  border-left: 3px solid var(--up);
+}
+
+.rk-breach-item--warn {
+  border-left: 3px solid var(--sent-extreme-hot);
+}
+
+.rk-breach-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rk-breach-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A-share PnL vs Severity Badges */
+.rk-pnl-up {
+  color: var(--up);
+  font-weight: 600;
+}
+
+.rk-pnl-down {
+  color: var(--down);
+  font-weight: 600;
+}
+
+.rk-pnl-flat {
+  color: var(--text-secondary);
+}
+
+.rk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.rk-badge--crit {
+  color: var(--up);
+  background: color-mix(in srgb, var(--up) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--up) 32%, transparent);
+}
+
+.rk-badge--warn {
+  color: var(--sent-extreme-hot);
+  background: color-mix(in srgb, var(--sent-extreme-hot) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sent-extreme-hot) 32%, transparent);
+}
+
+.rk-badge--safe {
+  color: var(--down);
+  background: color-mix(in srgb, var(--down) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--down) 32%, transparent);
+}
+
+.rk-badge--neutral {
+  color: var(--text-secondary);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+}
+
+/* Sector Bars */
+.rk-sector-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rk-sector-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rk-sector-row__meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.rk-sector-bar-track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.rk-sector-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.rk-sector-bar-fill--breached {
+  background: var(--up);
+}
+
+.rk-sector-bar-cap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--text-primary);
+  opacity: 0.65;
+}
+
+/* Stop Ruler Inspector */
+.rk-ruler {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  margin-bottom: 12px;
+}
+
+@media (max-width: 820px) {
+  .rk-ruler {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.rk-ruler__box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+.rk-ruler__box--active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-elevated));
+}
+
+/* Playbook Switcher */
+.rk-playbook-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 768px) {
+  .rk-playbook-tabs {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rk-playbook-card {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.rk-playbook-card:hover {
+  border-color: var(--accent);
+}
+
+.rk-playbook-card--selected {
+  border-color: var(--accent);
+  border-width: 2px;
+  background: var(--bg-elevated);
+}
+
+/* Scenario Selector Chips */
+.rk-chip-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rk-chip-btn--active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elevated));
+  font-weight: 600;
+}
+
+/* Empty Onboarding */
+.rk-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 48px 24px;
+  border-radius: 12px;
+  border: 1px dashed var(--border);
+  background: var(--bg-panel);
+  gap: 12px;
+}

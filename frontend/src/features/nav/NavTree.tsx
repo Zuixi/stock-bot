@@ -1,9 +1,10 @@
 import { Menu } from "antd";
 import type { MenuProps } from "antd";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CountBadge } from "./CountBadge";
 import type { NavNode } from "./types";
+import "./NavTree.css";
 
 type NavTreeNode = NonNullable<MenuProps["items"]>[number];
 
@@ -16,6 +17,7 @@ export interface NavTreeProps {
   inlineCollapsed?: boolean;
   navigateOnLeafClick?: boolean;
   onItemHover?: (node: NavNode) => void;
+  className?: string;
   style?: React.CSSProperties;
   "data-testid"?: string;
 }
@@ -59,33 +61,43 @@ function toMenuItems(
   nodes: NavNode[],
   onLeafClick: (n: NavNode) => void,
   navigateOnLeafClick: boolean,
+  isInline: boolean,
   hover?: HoverHandlers
 ): NavTreeNode[] {
   return nodes.map((node) => {
-    const label = (
+    const label = isInline ? (
       <span
         data-nav-label={node.title}
-        style={node.meta ? { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 } : undefined}
+        className={node.meta ? "nav-tree__label nav-tree__label--with-meta" : "nav-tree__label"}
       >
-        <span>
+        <span className="nav-tree__title">
           {node.title}
           {node.badge && <CountBadge badge={node.badge} />}
         </span>
         {node.meta && (
-          <span className="num" style={{ fontSize: 11, color: "var(--text-secondary)", fontWeight: 500 }}>
+          <span className="num nav-tree__meta">
             {node.meta}
           </span>
         )}
+      </span>
+    ) : (
+      <span data-nav-label={node.title}>
+        {node.title}
+        {node.badge && <CountBadge badge={node.badge} />}
       </span>
     );
     const hoverProps = hover
       ? { onMouseEnter: () => hover.enter(node), onMouseLeave: hover.leave }
       : {};
+    const plainTitle = isInline
+      ? (node.meta ? `${node.title} (${node.meta})` : node.title)
+      : undefined;
     if (!node.children?.length) {
       return {
         key: node.key,
         icon: node.icon,
         label,
+        title: plainTitle,
         disabled: !node.path,
         onClick: navigateOnLeafClick && node.path ? () => onLeafClick(node) : undefined,
         ...hoverProps,
@@ -97,27 +109,64 @@ function toMenuItems(
       label,
       onClick: node.path ? () => onLeafClick(node) : undefined,
       ...hoverProps,
-      children: toMenuItems(node.children, onLeafClick, navigateOnLeafClick, hover),
+      children: toMenuItems(node.children, onLeafClick, navigateOnLeafClick, isInline, hover),
     };
   });
 }
 
-export function NavTree({
+export const NavTree = memo(function NavTree({
   nodes,
   mode = "horizontal",
   defaultOpenKeys,
   inlineCollapsed = false,
   navigateOnLeafClick = true,
   onItemHover,
+  className,
   style,
   "data-testid": dataTestId,
 }: NavTreeProps) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
+  const isInline = mode === "inline";
   const hoverTimerRef = useRef<number | null>(null);
   const onItemHoverRef = useRef(onItemHover);
   onItemHoverRef.current = onItemHover;
   const hasHover = Boolean(onItemHover);
+
+  // Separate open state for expanded inline mode vs collapsed hover-popup mode.
+  // Prevents rc-menu from bursting all defaultOpenKeys open as stacked floating
+  // popups when mounting with inlineCollapsed=true.
+  const [inlineOpenKeys, setInlineOpenKeys] = useState<string[]>(() => defaultOpenKeys ?? []);
+  const [collapsedPopupKeys, setCollapsedPopupKeys] = useState<string[]>([]);
+  const defaultOpenSig = defaultOpenKeys?.join("\0") ?? "";
+  const prevDefaultOpenSigRef = useRef(defaultOpenSig);
+
+  useEffect(() => {
+    if (isInline && inlineCollapsed) {
+      setCollapsedPopupKeys([]);
+    }
+  }, [isInline, inlineCollapsed]);
+
+  useEffect(() => {
+    if (!isInline || defaultOpenSig === prevDefaultOpenSigRef.current) return;
+    prevDefaultOpenSigRef.current = defaultOpenSig;
+    if (!defaultOpenKeys?.length) return;
+    setInlineOpenKeys((prev) => {
+      const missing = defaultOpenKeys.filter((k) => !prev.includes(k));
+      return missing.length ? [...prev, ...missing] : prev;
+    });
+  }, [isInline, defaultOpenSig, defaultOpenKeys]);
+
+  const handleOpenChange = useCallback(
+    (keys: string[]) => {
+      if (inlineCollapsed) {
+        setCollapsedPopupKeys(keys);
+      } else {
+        setInlineOpenKeys(keys);
+      }
+    },
+    [inlineCollapsed]
+  );
 
   const clearHoverTimer = useCallback(() => {
     if (hoverTimerRef.current != null) {
@@ -146,9 +195,10 @@ export function NavTree({
         nodes,
         (n) => n.path && navigate(n.path),
         navigateOnLeafClick,
+        isInline,
         hasHover ? { enter: scheduleHover, leave: clearHoverTimer } : undefined
       ),
-    [nodes, navigate, navigateOnLeafClick, hasHover, scheduleHover, clearHoverTimer]
+    [nodes, navigate, navigateOnLeafClick, isInline, hasHover, scheduleHover, clearHoverTimer]
   );
   const selectedKey = useMemo(() => matchActiveKey(nodes, pathname, search), [nodes, pathname, search]);
 
@@ -157,10 +207,12 @@ export function NavTree({
       mode={mode}
       items={items}
       selectedKeys={selectedKey ? [selectedKey] : []}
-      defaultOpenKeys={defaultOpenKeys}
-      inlineCollapsed={mode === "inline" ? inlineCollapsed : undefined}
+      openKeys={isInline ? (inlineCollapsed ? collapsedPopupKeys : inlineOpenKeys) : undefined}
+      onOpenChange={isInline ? handleOpenChange : undefined}
+      inlineCollapsed={isInline ? inlineCollapsed : undefined}
+      className={className}
       style={style}
       data-testid={dataTestId}
     />
   );
-}
+});

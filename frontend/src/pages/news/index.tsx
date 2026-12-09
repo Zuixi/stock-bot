@@ -1,5 +1,4 @@
-import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Grid } from "antd";
+import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchContentNavSummary } from "@/shared/api/content";
 import { NewsBriefingView } from "@/features/content/NewsBriefingView";
@@ -15,21 +14,9 @@ const LEGACY_TAB_MAP: Record<string, string> = {
   flash: "/news/flash",
 };
 
-const MOBILE_CHANNELS = [
-  { path: "/news", label: "要闻台" },
-  { path: "/news/announcements", label: "公告" },
-  { path: "/news/policy", label: "政策" },
-  { path: "/news/research", label: "研报" },
-  { path: "/news/flash", label: "快讯" },
-  { path: "/news/dragon-tiger", label: "龙虎榜" },
-  { path: "/news/block-trades", label: "大宗交易" },
-] as const;
-
 export default function NewsPage() {
   const { pathname } = useLocation();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const screens = Grid.useBreakpoint();
 
   // Backward compatibility for legacy `?tab=...` links
   const legacyTab = pathname === "/news" ? searchParams.get("tab") : null;
@@ -45,30 +32,6 @@ export default function NewsPage() {
 
   const watchCount = navSummary.data?.watchlist_hits;
   const sources = navSummary.data?.sources ?? [];
-
-  const mobileBar = !screens.lg ? (
-    <div
-      style={{
-        display: "flex",
-        gap: 6,
-        overflowX: "auto",
-        paddingBottom: 10,
-        marginBottom: 8,
-        borderBottom: "1px solid var(--border)",
-      }}
-    >
-      {MOBILE_CHANNELS.map((ch) => (
-        <button
-          key={ch.path}
-          type="button"
-          className={`nw-chip-btn ${pathname === ch.path ? "nw-chip-btn--active" : ""}`}
-          onClick={() => navigate(ch.path)}
-        >
-          {ch.label}
-        </button>
-      ))}
-    </div>
-  ) : null;
 
   let body: React.ReactNode;
   if (pathname === "/news/announcements") {
@@ -132,10 +95,5 @@ export default function NewsPage() {
     body = <NewsBriefingView />;
   }
 
-  return (
-    <>
-      {mobileBar}
-      {body}
-    </>
-  );
+  return body;
 }

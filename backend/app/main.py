@@ -48,6 +48,9 @@ class ProcessTimeMiddleware:
                 elapsed_ms = (time.perf_counter() - start) * 1000.0
                 headers = MutableHeaders(scope=message)
                 headers["X-Process-Time-Ms"] = f"{elapsed_ms:.1f}"
+                metric = f"app;dur={elapsed_ms:.1f}"
+                existing = headers.get("Server-Timing")
+                headers["Server-Timing"] = f"{existing}, {metric}" if existing else metric
             await send(message)
 
         try:
@@ -111,6 +114,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
     app.include_router(api_v1_router)
 
     @app.get("/health", tags=["health"])

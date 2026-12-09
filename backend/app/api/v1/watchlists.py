@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.api.deps import CacheDep, CurrentUserDep, DbDep
 from app.schemas import watchlist as sw
-from app.services import watchlist_market_service
+from app.services import risk_service, watchlist_market_service
 from app.services import watchlist_service as ws
 
 router = APIRouter()
@@ -53,6 +53,7 @@ async def add_watchlist_item(
         raise HTTPException(400, str(exc)) from exc
     await db.commit()
     await cache.delete(ws.watchlists_cache_key(user.user_id))
+    await risk_service.invalidate_user_risk_cache(cache, user.user_id)
     return item
 
 
@@ -69,6 +70,7 @@ async def remove_watchlist_item(
         raise HTTPException(404, f"Stock {symbol} not found in watchlist")
     await db.commit()
     await cache.delete(ws.watchlists_cache_key(user.user_id))
+    await risk_service.invalidate_user_risk_cache(cache, user.user_id)
     return {"deleted": True, "symbol": symbol}
 
 

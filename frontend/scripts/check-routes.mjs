@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createGate, FRONTEND_ROOT as root, walkFiles } from "./lib/source-scan.mjs";
 
-const { ROUTES, NAV_ROOTS, MARKET_MODULE_TREE, NEWS_MODULE_TREE, SENTIMENT_MODULE_TREE, getPageRoutes, getRedirectRoutes, getPlaceholderRoutes, getRoutePaths } =
+const { ROUTES, NAV_ROOTS, MARKET_MODULE_TREE, NEWS_MODULE_TREE, SENTIMENT_MODULE_TREE, RISK_MODULE_TREE, getPageRoutes, getRedirectRoutes, getPlaceholderRoutes, getRoutePaths } =
   await import(pathToFileURL(join(root, "src/app/router/route-manifest.ts")).href);
 
 const declaredRoutes = ROUTES;
@@ -36,8 +36,9 @@ const NEW_S1_ROUTES = [
   "/market/regulatory", "/admin/users", "/change-password", "/watchlist",
   "/news/announcements", "/news/policy", "/news/research", "/news/flash",
   "/news/dragon-tiger", "/news/block-trades",
+  "/risk/positions", "/risk/portfolio", "/risk/systemic", "/risk/rules",
 ];
-const PLACEHOLDER_CONTRACT = ["/macro", "/valuegraph", "/risk", "/trade", "/search"];
+const PLACEHOLDER_CONTRACT = ["/macro", "/valuegraph", "/trade", "/search"];
 const ALLOWED_EXTRA = [
   ...NAV_ROOTS.map((n) => n.path),
   "/market/index/:tsCode", "/company/:symbol", "/industry/:industryKey", "/me", "/search", "/market/industry", "",
@@ -91,6 +92,7 @@ const collectTreePaths = (nodes) => {
 collectTreePaths(MARKET_MODULE_TREE);
 collectTreePaths(NEWS_MODULE_TREE);
 collectTreePaths(SENTIMENT_MODULE_TREE);
+collectTreePaths(RISK_MODULE_TREE);
 const treeMissing = treePaths.filter((path) => !targetResolves(path, declaredPaths));
 if (!treePaths.length) fail("MARKET_MODULE_TREE 为空（/market 左树必须有目的地）");
 else check(!treeMissing.length, `模块树 ${treePaths.length} 个叶子 path 全部命中已声明路由`, `模块树存在未声明路由（假链接）：${treeMissing.join("、")}`);
@@ -137,6 +139,7 @@ check(!placeholderPaths.includes("/market/heatmap"), "`/market/heatmap` 已摘�
 check(!placeholderPaths.includes("/news"), "`/news` 已摘占位标志（Wave 2 Plan 1 公告 Tab 已落地，不得退回占位）", "`/news` 仍是占位路由 —— Wave 2 Plan 1 已交付公告 Tab，退回占位 = 功能性回退");
 check(!placeholderPaths.includes("/company"), "`/company` 已摘占位标志（公司分析覆盖池与排雷筛选已落地，不得退回占位）", "`/company` 仍是占位路由 —— Phase 1 覆盖池已交付，退回占位 = 功能性回退");
 check(!placeholderPaths.includes("/strategy"), "`/strategy` 已摘占位标志（策略引擎工作台与回测诊断已落地，不得退回占位）", "`/strategy` 仍是占位路由 —— 策略引擎已交付，退回占位 = 功能性回退");
+check(!placeholderPaths.includes("/risk"), "`/risk` 已摘占位标志（风险管理工作台已落地，不得退回占位）", "`/risk` 仍是占位路由 —— 风险管理工作台已交付，退回占位 = 功能性回退");
 
 const placeholderTargets = [...routeRedirects.entries()].filter(([, to]) => placeholderPaths.includes(to.split("?")[0]));
 check(!placeholderTargets.length, `③ redirect 目标无「规划中」占位页（占位路由共 ${placeholderPaths.length} 条：${placeholderPaths.join("、")}）`, `③ redirect 目标是「规划中」占位页：${placeholderTargets.map(([f, t]) => `${f} → ${t}`).join("、")} —— 来源今天有真页面时这是功能性回退，应退回「保留」`);

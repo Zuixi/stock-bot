@@ -1,20 +1,21 @@
-import { Badge, Button, Grid, Layout, Typography } from "antd";
+import { Badge, Button, Layout, Typography } from "antd";
 import {
   BarChartOutlined, FundOutlined, ReadOutlined, BankOutlined, GlobalOutlined,
   DashboardOutlined, DeploymentUnitOutlined, ExperimentOutlined, SafetyCertificateOutlined, StarOutlined, SwapOutlined,
 } from "@ant-design/icons";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { SearchBar } from "@/features/search/components/SearchBar";
 import { UserMenu, useAuthStore } from "@/features/auth";
 import { AppFooter, ErrorBoundary, ThemeToggle } from "@/shared/ui";
-import { ModuleSideNav, NavTree, matchActiveKey, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
+import { ModuleMobileBar, ModuleSideNav, NavTree, attachModuleIcons, matchActiveKey, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
 import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer";
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
 import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/content";
 import { prefetchSentimentNavPath } from "@/features/sentiment/prefetch";
-import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE, SENTIMENT_MODULE_TREE } from "@/app/router/route-manifest";
+import { prefetchRiskEntry, prefetchRiskNavPath } from "@/features/risk/prefetch";
+import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE, RISK_MODULE_TREE, SENTIMENT_MODULE_TREE } from "@/app/router/route-manifest";
 import { routeOutletKey } from "@/app/router/routeKey";
 
 const { Header, Content } = Layout;
@@ -39,6 +40,51 @@ const TOP_NAV: NavItem[] = NAV_ROOTS.map((nav) => {
 });
 
 const EMPTY_TREE: NavNode[] = [];
+const MARKET_TREE_WITH_ICONS = attachModuleIcons(MARKET_MODULE_TREE);
+const NEWS_TREE_WITH_ICONS = attachModuleIcons(NEWS_MODULE_TREE);
+const SENTIMENT_TREE_WITH_ICONS = attachModuleIcons(SENTIMENT_MODULE_TREE);
+const RISK_TREE_WITH_ICONS = attachModuleIcons(RISK_MODULE_TREE);
+const SIDEBAR_STORAGE_KEY = "stockbot.sidebar.collapsed";
+
+function readDesktopSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function useSidebarBreakpoints(): { lg: boolean; xl: boolean } {
+  const [bp, setBp] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return { lg: true, xl: true };
+    }
+    return {
+      lg: window.matchMedia("(min-width: 992px)").matches,
+      xl: window.matchMedia("(min-width: 1200px)").matches,
+    };
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mqLg = window.matchMedia("(min-width: 992px)");
+    const mqXl = window.matchMedia("(min-width: 1200px)");
+    const sync = () => {
+      const nextLg = mqLg.matches;
+      const nextXl = mqXl.matches;
+      setBp((prev) => (prev.lg === nextLg && prev.xl === nextXl ? prev : { lg: nextLg, xl: nextXl }));
+    };
+    sync();
+    mqLg.addEventListener("change", sync);
+    mqXl.addEventListener("change", sync);
+    return () => {
+      mqLg.removeEventListener("change", sync);
+      mqXl.removeEventListener("change", sync);
+    };
+  }, []);
+
+  return bp;
+}
 const TOP_NAV_STYLE: React.CSSProperties = {
   flex: 1,
   minWidth: 0,
@@ -79,7 +125,32 @@ export function MainLayout() {
   const { hasPermission } = useAuthStore();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const screens = Grid.useBreakpoint();
+  const sideBp = useSidebarBreakpoints();
+  const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(readDesktopSidebarCollapsed);
+  const [compactExpanded, setCompactExpanded] = useState(false);
+
+  // Reset temporary narrow-screen expansion whenever viewport crosses the xl (1200px) threshold
+  // so moving a window across monitors always adapts cleanly without locking stale state.
+  useEffect(() => {
+    setCompactExpanded(false);
+  }, [sideBp.xl]);
+
+  const sideNavCollapsed = sideBp.xl ? desktopCollapsed : !compactExpanded;
+  const handleToggleSideNav = useCallback(() => {
+    if (sideBp.xl) {
+      setDesktopCollapsed((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+        } catch {
+          // Ignore storage failures in restricted browsing contexts.
+        }
+        return next;
+      });
+    } else {
+      setCompactExpanded((prev) => !prev);
+    }
+  }, [sideBp.xl]);
 
   const visible = useCallback((v: NavVisibility) =>
     v.kind === "public" ? true : v.kind === "authenticated" ? isAuthenticated : hasPermission(v.permission),
@@ -88,7 +159,8 @@ export function MainLayout() {
   const isMarketRoute = location.pathname === "/market" || location.pathname.startsWith("/market/");
   const isNewsRoute = location.pathname === "/news" || location.pathname.startsWith("/news/");
   const isSentimentRoute = location.pathname === "/sentiment" || location.pathname.startsWith("/sentiment/");
-  const moduleKey = isMarketRoute ? "market" : isNewsRoute ? "news" : isSentimentRoute ? "sentiment" : "none";
+  const isRiskRoute = location.pathname === "/risk" || location.pathname.startsWith("/risk/");
+  const moduleKey = isMarketRoute ? "market" : isNewsRoute ? "news" : isSentimentRoute ? "sentiment" : isRiskRoute ? "risk" : "none";
 
   const newsNavSummaryQuery = useQuery({
     queryKey: ["content-nav-summary"],
@@ -102,13 +174,15 @@ export function MainLayout() {
   const moduleTree = useMemo(
     () =>
       isMarketRoute
-        ? MARKET_MODULE_TREE
+        ? MARKET_TREE_WITH_ICONS
         : isNewsRoute
-          ? decorateNewsTree(NEWS_MODULE_TREE, newsNavSummaryQuery.data)
+          ? decorateNewsTree(NEWS_TREE_WITH_ICONS, newsNavSummaryQuery.data)
           : isSentimentRoute
-            ? SENTIMENT_MODULE_TREE
-            : EMPTY_TREE,
-    [isMarketRoute, isNewsRoute, isSentimentRoute, newsNavSummaryQuery.data]
+            ? SENTIMENT_TREE_WITH_ICONS
+            : isRiskRoute
+              ? RISK_TREE_WITH_ICONS
+              : EMPTY_TREE,
+    [isMarketRoute, isNewsRoute, isSentimentRoute, isRiskRoute, newsNavSummaryQuery.data]
   );
 
   const moduleDefaultOpenKeys = useMemo(() => {
@@ -149,18 +223,34 @@ export function MainLayout() {
 
   const isWideWorkspace =
     moduleTree.length > 0 ||
+    isRiskRoute ||
     location.pathname === "/company" ||
     location.pathname.startsWith("/company/") ||
     location.pathname === "/industry" ||
     location.pathname.startsWith("/industry/");
 
-  const handleSideNavHover = useCallback(
+  const handleTopNavHover = useCallback(
     (node: NavNode) => {
-      if (isSentimentRoute && node.path) {
-        prefetchSentimentNavPath(node.path, queryClient);
+      if (!isAuthenticated || !node.path) return;
+      if (node.path === "/risk") {
+        prefetchRiskEntry(queryClient);
+      } else if (node.path === "/sentiment" && hasPermission("research:read")) {
+        prefetchSentimentNavPath("/sentiment", queryClient);
       }
     },
-    [isSentimentRoute, queryClient],
+    [hasPermission, isAuthenticated, queryClient],
+  );
+
+  const handleSideNavHover = useCallback(
+    (node: NavNode) => {
+      if (!node.path) return;
+      if (isSentimentRoute) {
+        prefetchSentimentNavPath(node.path, queryClient);
+      } else if (isRiskRoute) {
+        prefetchRiskNavPath(node.path, queryClient);
+      }
+    },
+    [isRiskRoute, isSentimentRoute, queryClient],
   );
 
   return (
@@ -171,7 +261,7 @@ export function MainLayout() {
         </Typography.Title>
         <div style={{ flex: "0 1 220px", minWidth: 0, maxWidth: 560, display: "flex" }}><SearchBar /></div>
         <div data-testid="primary-nav" style={{ flex: "1 1 auto", minWidth: 0, display: "flex" }}>
-          <NavTree nodes={navNodes} mode="horizontal" style={TOP_NAV_STYLE} data-testid="top-nav" />
+          <NavTree nodes={navNodes} mode="horizontal" onItemHover={handleTopNavHover} style={TOP_NAV_STYLE} data-testid="top-nav" />
         </div>
         {triageHits != null && triageHits > 0 ? <Badge count={triageHits} size="small">{watchBtn}</Badge> : watchBtn}
         <ThemeToggle />
@@ -179,17 +269,19 @@ export function MainLayout() {
       </Header>
 
       <Layout style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-        {screens.lg ? (
+        {sideBp.lg ? (
           <ModuleSideNav
             key={moduleKey}
             nodes={moduleTree}
             defaultOpenKeys={moduleDefaultOpenKeys}
-            collapsed={!screens.xxl}
-            onItemHover={isSentimentRoute ? handleSideNavHover : undefined}
+            collapsed={sideNavCollapsed}
+            onItemHover={isSentimentRoute || isRiskRoute ? handleSideNavHover : undefined}
+            onToggleCollapse={handleToggleSideNav}
           />
         ) : null}
         <Content style={{ padding: moduleTree.length ? "16px 20px" : "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", overscrollBehavior: "contain", overflowAnchor: "none" }}>
           <div style={isWideWorkspace ? undefined : { maxWidth: 1400, margin: "0 auto" }}>
+            {!sideBp.lg && moduleTree.length > 0 ? <ModuleMobileBar nodes={moduleTree} /> : null}
             <ErrorBoundary resetKey={routeOutletKey(location.pathname)}>
               <Outlet />
             </ErrorBoundary>
