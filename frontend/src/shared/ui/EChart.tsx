@@ -45,6 +45,8 @@ function withChartTheme(option: Record<string, unknown>, c: ThemePalette): Recor
   return deepMerge(defaults, norm);
 }
 
+const CANVAS_OPTS = { renderer: "canvas" as const };
+
 export const EChart = memo(function EChart({
   option,
   height = 300,
@@ -61,8 +63,9 @@ export const EChart = memo(function EChart({
   const themed = useMemo(() => withChartTheme(option, colors), [option, colors]);
   const finalOption = useMemo(
     () => (silent ? { ...themed, animation: false, tooltip: { show: false } } : themed),
-    [themed, silent]
+    [themed, silent],
   );
+  const style = useMemo(() => ({ height, width: "100%" }), [height]);
 
   useEffect(() => {
     const el = wrapperRef.current;
@@ -92,11 +95,11 @@ export const EChart = memo(function EChart({
       }
       onChartReady?.(instance);
     },
-    [group, onChartReady]
+    [group, onChartReady],
   );
 
   return (
-    <div ref={wrapperRef} style={{ height, width: "100%" }}>
+    <div ref={wrapperRef} style={style}>
       <ReactEChartsCore
         echarts={echarts}
         option={finalOption}
@@ -105,8 +108,8 @@ export const EChart = memo(function EChart({
         lazyUpdate
         onEvents={onEvents}
         onChartReady={handleChartReady}
-        style={{ height, width: "100%" }}
-        opts={{ renderer: "canvas" }}
+        style={style}
+        opts={CANVAS_OPTS}
       />
     </div>
   );

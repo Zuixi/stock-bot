@@ -1,12 +1,16 @@
 """FastAPI application factory and lifecycle management."""
 
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.middleware.gzip import GZipMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import ORJSONResponse
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1 import router as api_v1_router
 from app.config import settings
@@ -19,9 +23,54 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+_SLOW_REQUEST_THRESHOLD_MS = 500.0
+
+
+class ProcessTimeMiddleware:
+    """Pure ASGI middleware adding X-Process-Time-Ms and logging slow requests."""
+
+    def __init__(self, app: ASGIApp, slow_threshold_ms: float | None = None) -> None:
+        self.app = app
+        self.slow_threshold_ms = slow_threshold_ms
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        start = time.perf_counter()
+        status_code = 500
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message["status"])
+                elapsed_ms = (time.perf_counter() - start) * 1000.0
+                headers = MutableHeaders(scope=message)
+                headers["X-Process-Time-Ms"] = f"{elapsed_ms:.1f}"
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            threshold = (
+                _SLOW_REQUEST_THRESHOLD_MS
+                if self.slow_threshold_ms is None
+                else self.slow_threshold_ms
+            )
+            if elapsed_ms >= threshold:
+                logger.warning(
+                    "slow request: %s %s %.1fms status=%s",
+                    scope.get("method", ""),
+                    scope.get("path", ""),
+                    elapsed_ms,
+                    status_code,
+                )
+
 
 @asynccontextmanager
-async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     for name, fn, msg in (
         ("Redis", get_redis_pool, "caching disabled"),
         ("RabbitMQ", get_mq_channel, "async tasks will queue locally"),
@@ -50,9 +99,11 @@ def create_app() -> FastAPI:
         docs_url="/docs",
         redoc_url="/redoc",
         description="A-share stock universe, quotes, features, and clustering.",
-        lifespan=_lifespan,
+        lifespan=lifespan,
+        default_response_class=ORJSONResponse,
     )
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+    app.add_middleware(ProcessTimeMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -63,7 +114,7 @@ def create_app() -> FastAPI:
     app.include_router(api_v1_router)
 
     @app.get("/health", tags=["health"])
-    async def health() -> dict:
+    async def health() -> dict[str, str]:
         return {
             "status": "ok",
             "env": settings.app_env,
