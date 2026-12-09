@@ -1,8 +1,9 @@
 """Redis client and graceful JSON cache helper."""
 
 import logging
+import uuid
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, cast
 
 import orjson
 import redis
@@ -34,6 +35,12 @@ async def get_redis() -> AsyncGenerator[Redis, None]:
     yield await get_redis_pool()
 
 
+_RELEASE_LOCK_LUA = (
+    'if redis.call("get", KEYS[1]) == ARGV[1] then '
+    'return redis.call("del", KEYS[1]) else return 0 end'
+)
+
+
 class CacheClient:
     """Graceful Redis JSON cache (connection / serialization errors degrade to miss/skip)."""
 
@@ -48,12 +55,27 @@ class CacheClient:
             logger.warning("Cache miss/decode error for key %s", key)
             return None
 
+    async def get_raw(self, key: str) -> str | None:
+        """Read cached JSON string directly without deserializing (zero-copy HTTP pass-through)."""
+        try:
+            raw = await self._redis.get(key)
+            return raw if isinstance(raw, str) else None
+        except _REDIS_ERR:
+            logger.warning("Cache raw get error for key %s", key)
+            return None
+
     async def set(self, key: str, value: Any, ttl: int | None = None) -> None:
         try:
             data = orjson.dumps(value, default=str, option=orjson.OPT_NON_STR_KEYS)
             await self._redis.set(key, data, ex=ttl if ttl is not None else self._default_ttl)
         except (*_REDIS_ERR, TypeError):
             logger.warning("Cache set skipped for key %s", key)
+
+    async def set_raw(self, key: str, raw_json: str | bytes, ttl: int | None = None) -> None:
+        try:
+            await self._redis.set(key, raw_json, ex=ttl if ttl is not None else self._default_ttl)
+        except _REDIS_ERR:
+            logger.warning("Cache raw set skipped for key %s", key)
 
     async def delete(self, *keys: str) -> int:
         try:
@@ -73,3 +95,27 @@ class CacheClient:
             return bool(await self._redis.exists(key))
         except _REDIS_ERR:
             return False
+
+    async def acquire_lock(self, key: str, ttl: int = 15) -> str | None:
+        """Acquire a best-effort distributed lock; returns token on success or None."""
+        token = uuid.uuid4().hex
+        try:
+            acquired = await self._redis.set(key, token, nx=True, ex=ttl)
+            return token if acquired else None
+        except _REDIS_ERR:
+            logger.warning("Distributed lock acquire skipped for key %s", key)
+            return None
+
+    async def release_lock(self, key: str, token: str) -> None:
+        """Release distributed lock only if owned by token (fail-safe on Redis error)."""
+        try:
+            if hasattr(self._redis, "eval"):
+                res = self._redis.eval(_RELEASE_LOCK_LUA, 1, key, token)
+                if hasattr(res, "__await__"):
+                    await cast(Any, res)
+            else:
+                cur = await self._redis.get(key)
+                if cur == token:
+                    await self._redis.delete(key)
+        except _REDIS_ERR:
+            logger.warning("Distributed lock release skipped for key %s", key)

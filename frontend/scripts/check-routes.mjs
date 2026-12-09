@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createGate, FRONTEND_ROOT as root, walkFiles } from "./lib/source-scan.mjs";
 
-const { ROUTES, NAV_ROOTS, MARKET_MODULE_TREE, NEWS_MODULE_TREE, RISK_MODULE_TREE, getPageRoutes, getRedirectRoutes, getPlaceholderRoutes, getRoutePaths } =
+const { ROUTES, NAV_ROOTS, MARKET_MODULE_TREE, NEWS_MODULE_TREE, SENTIMENT_MODULE_TREE, RISK_MODULE_TREE, getPageRoutes, getRedirectRoutes, getPlaceholderRoutes, getRoutePaths } =
   await import(pathToFileURL(join(root, "src/app/router/route-manifest.ts")).href);
 
 const declaredRoutes = ROUTES;
@@ -91,6 +91,7 @@ const collectTreePaths = (nodes) => {
 };
 collectTreePaths(MARKET_MODULE_TREE);
 collectTreePaths(NEWS_MODULE_TREE);
+collectTreePaths(SENTIMENT_MODULE_TREE);
 collectTreePaths(RISK_MODULE_TREE);
 const treeMissing = treePaths.filter((path) => !targetResolves(path, declaredPaths));
 if (!treePaths.length) fail("MARKET_MODULE_TREE 为空（/market 左树必须有目的地）");

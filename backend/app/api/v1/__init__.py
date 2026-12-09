@@ -23,6 +23,9 @@ router.include_router(_m("companies").router, prefix="/companies", tags=["compan
 router.include_router(_m("clusters").router, prefix="/clusters", tags=["clusters"])
 router.include_router(_m("market").router, prefix="/market", tags=["market"])
 router.include_router(_m("market_data").router, prefix="/market", tags=["market-data"])
+router.include_router(
+    _m("sentiment_workbench").router, prefix="/market", tags=["sentiment-workbench"]
+)
 router.include_router(_m("lifecycle").router, tags=["market-data"])
 router.include_router(_m("market_regime").router, prefix="/market", tags=["market"])
 router.include_router(_m("regulatory").router, prefix="/market", tags=["market"])

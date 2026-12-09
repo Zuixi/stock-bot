@@ -93,3 +93,26 @@ class StockCustomSwTag(Base):
     symbol: Mapped[t.Str10]
     industry_code: Mapped[t.Str10]
     created_at: Mapped[t.CreatedAt]
+
+
+class SwL1SentimentDaily(Base):
+    """Pre-aggregated daily SW L1 sector sentiment facts (~31 rows per trading day)."""
+
+    __tablename__ = "sw_l1_sentiment_daily"
+    __table_args__ = t.tbl(
+        "u:uq_sw_l1_sentiment_date_code:trade_date,l1_code "
+        "i:idx_sw_l1_sentiment_code_date:l1_code,trade_date"
+    )
+    id: Mapped[t.IntPK]
+    trade_date: Mapped[t.DateCol]
+    l1_code: Mapped[t.Str10]
+    l1_name: Mapped[t.Str64]
+    member_count: Mapped[t.Int0S]
+    total_amount: Mapped[t.Num20_2]
+    amount_share_pct: Mapped[t.Num12_4]
+    advance_ratio: Mapped[t.Num8_4]
+    above_ma20_ratio: Mapped[t.Num8_4]
+    avg_turnover_rate: Mapped[t.Num12_4]
+    pct_chg_avg: Mapped[t.Num8_4]
+    pe_ttm_median: Mapped[t.Num12_4]
+    updated_at: Mapped[t.UpdatedAt]

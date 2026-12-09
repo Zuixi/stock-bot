@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { fetchSectors } from "@/shared/api/market";
 import { hexLerp } from "./DistributionChart";
 import { EChart } from "@/shared/ui/EChart";
+import { ensureTreemapCharts } from "@/shared/ui/echartsExtra";
 import { FreshnessNote } from "@/shared/ui";
 import { useTheme } from "@/app/theme-context";
 import type { ThemePalette } from "@/app/theme";
@@ -21,6 +22,7 @@ export interface SectorHeatmapProps {
 }
 
 export function SectorHeatmap({ previousDate, extraPrefix }: SectorHeatmapProps) {
+  ensureTreemapCharts();
   const navigate = useNavigate();
   const { colors } = useTheme();
   const { refetchInterval } = useMarketPolling();

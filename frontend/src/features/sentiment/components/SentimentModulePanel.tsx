@@ -1,8 +1,10 @@
+import { memo, useRef } from "react";
 import type { MetricLatest } from "@/shared/api/industryResearch";
 import type { SentimentPercentileField, SentimentTrendPoint, SentimentTrends } from "@/shared/api/limitUp";
 import { formatCnDate } from "@/shared/ui";
 import { formatMetricValue, formatQuantile, FREQ_LABEL } from "../metricFormat";
 import type { SentimentModule, SentimentPercentileRow, SentimentRow } from "../moduleTable";
+import type { TrackedMetricTarget } from "./MetricTrackDrawer";
 
 function PercentileChip({ field, trends }: { field: SentimentPercentileField; trends?: SentimentTrends | null }) {
   if (!trends) {
@@ -22,7 +24,9 @@ function PercentileChip({ field, trends }: { field: SentimentPercentileField; tr
       <span className="sent-pct__q">
         P25 {formatQuantile(p.p25, field)} / P50 {formatQuantile(p.p50, field)} / P75 {formatQuantile(p.p75, field)}
       </span>
-      <span className="sent-pct__window">近 {p.sampleCount} 交易日分位（{p.from ?? "--"} 至 {p.to ?? "--"}）</span>
+      <span className="sent-pct__window">
+        近 {p.sampleCount} 交易日分位（{p.from ? formatCnDate(p.from) : "--"} 至 {p.to ? formatCnDate(p.to) : "--"}）
+      </span>
     </span>
   );
 }
@@ -34,23 +38,65 @@ function pointValue(point: SentimentTrendPoint | null, field: SentimentPercentil
   return v == null ? "--" : `${(v * 100).toFixed(2)}%`;
 }
 
-function MetricRowView({ row, metric, metricsPending, trends }: {
+const MetricRowView = memo(function MetricRowView({ row, metric, metricsPending, trends, onTrack, onPrefetch }: {
   row: Extract<SentimentRow, { kind: "metric" }>;
   metric: MetricLatest | undefined;
   metricsPending: boolean;
   trends?: SentimentTrends | null;
+  onTrack?: (target: TrackedMetricTarget) => void;
+  onPrefetch?: (metricKey: string, kind: "industry_metric" | "sentiment_daily") => void;
 }) {
+  const hoverTimer = useRef<number | null>(null);
   const value = metric?.value ?? null;
+  const label = metric?.name ?? row.label;
   const metaLine = [
     metric?.asOf ? `数据截至 ${formatCnDate(metric.asOf)}` : "无口径日",
     metric?.freq ? FREQ_LABEL[metric.freq] ?? metric.freq : null,
     metric?.caliberVersion ? `口径 ${metric.caliberVersion}` : null,
   ].filter(Boolean).join(" · ");
 
+  const triggerTrack = () =>
+    onTrack?.({
+      kind: "industry_metric",
+      metricKey: row.metricKey,
+      label,
+      unit: metric?.unit,
+      caliberText: row.caliber?.text ?? metric?.description ?? null,
+    });
+
+  const handleMouseEnter = () => {
+    if (!onPrefetch) return;
+    hoverTimer.current = window.setTimeout(() => onPrefetch(row.metricKey, "industry_metric"), 120);
+  };
+  const handleMouseLeave = () => {
+    if (hoverTimer.current != null) {
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+  };
+
   return (
     <>
-      <tr className="sent-row" data-testid={`sentiment-metric-${row.metricKey}`}>
-        <td className="sent-cell-label">{metric?.name ?? row.label}</td>
+      <tr
+        className={`sent-row${onTrack ? " sent-row--clickable" : ""}`}
+        data-testid={`sentiment-metric-${row.metricKey}`}
+        onClick={onTrack ? triggerTrack : undefined}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      >
+        <td className="sent-cell-label">
+          <span>{label}</span>
+          {onTrack ? (
+            <button
+              type="button"
+              className="sent-track-btn"
+              data-testid={`sentiment-track-${row.metricKey}`}
+              onClick={(e) => { e.stopPropagation(); triggerTrack(); }}
+            >
+              走势 ↗
+            </button>
+          ) : null}
+        </td>
         <td className="sent-cell-value num">
           <span className="sent-value num">{formatMetricValue(value, metric?.unit)}</span>
           {value == null ? (
@@ -77,32 +123,81 @@ function MetricRowView({ row, metric, metricsPending, trends }: {
       ) : null}
     </>
   );
-}
+});
 
-function PercentileRowView({ row, trends }: { row: SentimentPercentileRow; trends?: SentimentTrends | null }) {
+const PercentileRowView = memo(function PercentileRowView({ row, trends, onTrack, onPrefetch }: {
+  row: SentimentPercentileRow;
+  trends?: SentimentTrends | null;
+  onTrack?: (target: TrackedMetricTarget) => void;
+  onPrefetch?: (metricKey: string, kind: "industry_metric" | "sentiment_daily") => void;
+}) {
+  const hoverTimer = useRef<number | null>(null);
   const series = trends?.series ?? [];
   const last = series.length > 0 ? series[series.length - 1] : null;
+  const triggerTrack = () =>
+    onTrack?.({
+      kind: "sentiment_daily",
+      metricKey: row.field,
+      label: row.label,
+      unit: row.field === "zt_count" ? "家" : "%",
+      caliberText: row.note,
+    });
   return (
-    <tr className="sent-row" data-testid={`sentiment-percentile-row-${row.field}`}>
-      <td className="sent-cell-label">{row.label}<span className="sent-tag">仅分位</span></td>
+    <tr
+      className={`sent-row${onTrack ? " sent-row--clickable" : ""}`}
+      data-testid={`sentiment-percentile-row-${row.field}`}
+      onClick={onTrack ? triggerTrack : undefined}
+      onMouseEnter={() => {
+        if (!onPrefetch) return;
+        hoverTimer.current = window.setTimeout(() => onPrefetch(row.field, "sentiment_daily"), 120);
+      }}
+      onMouseLeave={() => {
+        if (hoverTimer.current != null) {
+          window.clearTimeout(hoverTimer.current);
+          hoverTimer.current = null;
+        }
+      }}
+    >
+      <td className="sent-cell-label">
+        {row.label}<span className="sent-tag">仅分位</span>
+        {onTrack ? (
+          <button
+            type="button"
+            className="sent-track-btn"
+            data-testid={`sentiment-track-${row.field}`}
+            onClick={(e) => { e.stopPropagation(); triggerTrack(); }}
+          >
+            走势 ↗
+          </button>
+        ) : null}
+      </td>
       <td className="sent-cell-value num">
         <span className="sent-value num">{pointValue(last, row.field)}</span>
-        {last ? <span className="sent-missing">{last.tradeDate}</span> : null}
+        {last ? <span className="sent-missing">{formatCnDate(last.tradeDate)}</span> : null}
         <PercentileChip field={row.field} trends={trends} />
       </td>
       <td className="sent-cell-meta num"><span>{row.note}</span></td>
     </tr>
   );
-}
+});
 
 export interface SentimentModulePanelProps {
   module: SentimentModule;
   metrics: Map<string, MetricLatest>;
   metricsPending?: boolean;
   trends?: SentimentTrends | null;
+  onTrackMetric?: (target: TrackedMetricTarget) => void;
+  onPrefetchMetric?: (metricKey: string, kind: "industry_metric" | "sentiment_daily") => void;
 }
 
-export function SentimentModulePanel({ module, metrics, metricsPending = false, trends }: SentimentModulePanelProps) {
+export const SentimentModulePanel = memo(function SentimentModulePanel({
+  module,
+  metrics,
+  metricsPending = false,
+  trends,
+  onTrackMetric,
+  onPrefetchMetric,
+}: SentimentModulePanelProps) {
   const tableRows = module.rows.filter((r): r is Exclude<SentimentRow, { kind: "unbuilt" }> => r.kind !== "unbuilt");
   const unbuilt = module.rows.filter((r): r is Extract<SentimentRow, { kind: "unbuilt" }> => r.kind === "unbuilt");
   return (
@@ -116,7 +211,7 @@ export function SentimentModulePanel({ module, metrics, metricsPending = false, 
         <table className="sent-table">
           <thead>
             <tr>
-              <th scope="col">指标</th>
+              <th scope="col">指标（点击查看连续走势图）</th>
               <th scope="col" className="sent-th--num">数值</th>
               <th scope="col">窗口 / 新鲜度</th>
             </tr>
@@ -124,8 +219,8 @@ export function SentimentModulePanel({ module, metrics, metricsPending = false, 
           <tbody>
             {tableRows.map((row) =>
               row.kind === "metric"
-                ? <MetricRowView key={row.metricKey} row={row} metric={metrics.get(row.metricKey)} metricsPending={metricsPending} trends={trends} />
-                : <PercentileRowView key={row.field} row={row} trends={trends} />,
+                ? <MetricRowView key={row.metricKey} row={row} metric={metrics.get(row.metricKey)} metricsPending={metricsPending} trends={trends} onTrack={onTrackMetric} onPrefetch={onPrefetchMetric} />
+                : <PercentileRowView key={row.field} row={row} trends={trends} onTrack={onTrackMetric} onPrefetch={onPrefetchMetric} />,
             )}
           </tbody>
         </table>
@@ -138,4 +233,4 @@ export function SentimentModulePanel({ module, metrics, metricsPending = false, 
       ))}
     </section>
   );
-}
+});
