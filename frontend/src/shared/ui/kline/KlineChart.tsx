@@ -1,4 +1,5 @@
-import ReactECharts from "echarts-for-react";
+import ReactEChartsCore from "echarts-for-react/lib/core";
+import { echarts } from "../echartsCore";
 import { AimOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Empty, Segmented, Space, Spin, Tooltip as AntTooltip } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -36,7 +37,7 @@ export function KlineChart({ title, queryKey, fetcher, showAdjust = false, event
   const [chartEpoch, setChartEpoch] = useState(0);
   const [retrying, setRetrying] = useState(false);
 
-  const chartRef = useRef<InstanceType<typeof ReactECharts> | null>(null);
+  const chartRef = useRef<InstanceType<typeof ReactEChartsCore> | null>(null);
   const hoverRaf = useRef<number | null>(null);
   const pendingHover = useRef<number | null>(null);
 
@@ -189,7 +190,7 @@ export function KlineChart({ title, queryKey, fetcher, showAdjust = false, event
                 );
               })}
             </div>
-            <ReactECharts ref={chartRef} option={option} notMerge lazyUpdate style={{ height: 400 }} onChartReady={() => setChartEpoch((n) => n + 1)} />
+            <ReactEChartsCore echarts={echarts} ref={chartRef} option={option} notMerge lazyUpdate style={{ height: 400 }} onChartReady={() => setChartEpoch((n) => n + 1)} />
           </div>
         </div>
       ) : (

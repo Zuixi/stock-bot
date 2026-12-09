@@ -13,7 +13,7 @@ import { ModuleSideNav, NavTree, matchActiveKey, type NavItem, type NavNode, typ
 import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer";
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
 import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/content";
-import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE } from "@/app/router/route-manifest";
+import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE, SENTIMENT_MODULE_TREE } from "@/app/router/route-manifest";
 import { routeOutletKey } from "@/app/router/routeKey";
 
 const { Header, Content } = Layout;
@@ -85,7 +85,8 @@ export function MainLayout() {
 
   const isMarketRoute = location.pathname === "/market" || location.pathname.startsWith("/market/");
   const isNewsRoute = location.pathname === "/news" || location.pathname.startsWith("/news/");
-  const moduleKey = isMarketRoute ? "market" : isNewsRoute ? "news" : "none";
+  const isSentimentRoute = location.pathname === "/sentiment" || location.pathname.startsWith("/sentiment/");
+  const moduleKey = isMarketRoute ? "market" : isNewsRoute ? "news" : isSentimentRoute ? "sentiment" : "none";
 
   const newsNavSummaryQuery = useQuery({
     queryKey: ["content-nav-summary"],
@@ -102,13 +103,18 @@ export function MainLayout() {
         ? MARKET_MODULE_TREE
         : isNewsRoute
           ? decorateNewsTree(NEWS_MODULE_TREE, newsNavSummaryQuery.data)
-          : EMPTY_TREE,
-    [isMarketRoute, isNewsRoute, newsNavSummaryQuery.data]
+          : isSentimentRoute
+            ? SENTIMENT_MODULE_TREE
+            : EMPTY_TREE,
+    [isMarketRoute, isNewsRoute, isSentimentRoute, newsNavSummaryQuery.data]
   );
 
   const moduleDefaultOpenKeys = useMemo(() => {
     if (isNewsRoute) {
       return ["news-announcements", "news-research", "news-market", "news-policy", "news-personal"];
+    }
+    if (isSentimentRoute) {
+      return ["sentiment-market"];
     }
     const activeKey = matchActiveKey(moduleTree, location.pathname, location.search);
     if (!activeKey) return undefined;
@@ -119,7 +125,7 @@ export function MainLayout() {
         return node.children?.length ? walk(node.children, [...trail, node.key]) : false;
       });
     return walk(moduleTree, []) && ancestors.length ? ancestors : undefined;
-  }, [isNewsRoute, moduleTree, location.pathname, location.search]);
+  }, [isNewsRoute, isSentimentRoute, moduleTree, location.pathname, location.search]);
 
   const triageBadgeQuery = useQuery({
     queryKey: ["triage"],

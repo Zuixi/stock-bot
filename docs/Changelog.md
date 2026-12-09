@@ -1,3 +1,8 @@
+## 2026-12-09 - feat(sentiment): 升级 `/sentiment` 为三层情绪穿透与全指标连续折线跟踪工作台（含 B 档极速优化）
+
+- **后端预聚合与零拷贝直出**：新增 `sw_l1_sentiment_daily` 申万一级行业日频聚合表（Alembic `d4e5f6a7b8c9`，~31 行/交易日）并在盘后收敛任务 `derived_metrics_service.converge` 末尾自动增量刷新与主动预热 24h Redis 缓存；新增 1-RTT 聚合读面 `/api/v1/market/sentiment/bootstrap` 与 `/api/v1/market/sentiment/{analytics,sectors,sectors/{industry_code},stocks/{symbol}}`；`CacheClient` 支持 `get_raw`/`set_raw` 零反序列化透传，服务层引入进程内 Single-Flight 合并并发穿透、`O(N log W)` 滑动有序窗口分位与 NumPy 向量化 Spearman Rank IC；修正 `industry_metrics` 全市场行 `stock_id == 0` 过滤条件以恢复周期时钟与四大支柱实盘数据。
+- **统一左侧导航、可视化驾驶舱重构与按需打包**：接入与 `/market`、`/news` 一致的 `ModuleSideNav`（`SENTIMENT_MODULE_TREE`，将「全市场情绪 / 行业板块情绪 / 个股情绪博弈」提升为左侧一级菜单，全市场下分「综合驾驶舱 / 量化预警与回测 / 全维指标明细」）；`/sentiment` 首页重构为紧凑三栏指挥卡 + 口径审计抽屉 + 0–100 光谱槽 + 周期时钟与四大支柱 + 六维可视化 KPI 仪表（点击任意卡片打开 `MetricTrackDrawer` 连续折线图），配合 1-RTT bootstrap + 同日 `localStorage` 秒开水合、120ms 悬停预取及全站 `echarts/core` 按需打包。
+
 ## 2026-12-09 - fix(backend): 修复研报批量 upsert 缺列编译错与 job 告警 Redis 降级绕过
 
 - [`universe_ingest.py`](../backend/app/services/universe_ingest.py) 的 `content_metric_row` 始终显式携带 `value_text` 键，消除 SQLAlchemy 批量 `pg_insert` 因行键不一致报 `CompileError`；[`job_alert_service.py`](../backend/app/services/job_alert_service.py) 的 `list_job_failures` 统一经本模块 `get_redis_pool()` 获取客户端后再调用 `read_redis_json_hash`，恢复 Redis 不可用时的降级隔离。

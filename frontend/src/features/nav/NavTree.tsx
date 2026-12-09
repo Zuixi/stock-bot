@@ -19,14 +19,20 @@ export interface NavTreeProps {
 
 export function matchActiveKey(nodes: NavNode[], pathname: string, search = ""): string | undefined {
   const full = `${pathname}${search}`;
+  const currentParams = new URLSearchParams(search);
   let best: { key: string; score: number } | undefined;
   const walk = (list: NavNode[]) => {
     for (const node of list) {
       if (node.path) {
-        const hasQuery = node.path.includes("?");
-        if (hasQuery) {
-          if (full === node.path) {
-            const score = node.path.length + 1000;
+        const qIdx = node.path.indexOf("?");
+        if (qIdx >= 0) {
+          const nodePath = node.path.slice(0, qIdx);
+          const nodeParams = new URLSearchParams(node.path.slice(qIdx + 1));
+          const allMatch =
+            pathname === nodePath &&
+            Array.from(nodeParams.entries()).every(([k, v]) => currentParams.get(k) === v);
+          if (full === node.path || allMatch) {
+            const score = node.path.length + (full === node.path ? 1200 : 1000);
             if (!best || score > best.score) best = { key: node.key, score };
           }
         } else if (pathname === node.path || pathname.startsWith(`${node.path}/`)) {

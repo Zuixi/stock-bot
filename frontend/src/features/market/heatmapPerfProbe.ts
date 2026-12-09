@@ -1,4 +1,4 @@
-import * as echarts from "echarts";
+import { echarts } from "@/shared/ui/echartsCore";
 
 export interface HeatmapPhaseRecord { name: string; ms: number; leaves: number }
 export interface AggregateTileRect { name: string; aggCount: number; areaShare: number; x: number; y: number; w: number; h: number }

@@ -48,12 +48,27 @@ class CacheClient:
             logger.warning("Cache miss/decode error for key %s", key)
             return None
 
+    async def get_raw(self, key: str) -> str | None:
+        """Read cached JSON string directly without deserializing (zero-copy HTTP pass-through)."""
+        try:
+            raw = await self._redis.get(key)
+            return raw if isinstance(raw, str) else None
+        except _REDIS_ERR:
+            logger.warning("Cache raw get error for key %s", key)
+            return None
+
     async def set(self, key: str, value: Any, ttl: int | None = None) -> None:
         try:
             data = orjson.dumps(value, default=str, option=orjson.OPT_NON_STR_KEYS)
             await self._redis.set(key, data, ex=ttl if ttl is not None else self._default_ttl)
         except (*_REDIS_ERR, TypeError):
             logger.warning("Cache set skipped for key %s", key)
+
+    async def set_raw(self, key: str, raw_json: str | bytes, ttl: int | None = None) -> None:
+        try:
+            await self._redis.set(key, raw_json, ex=ttl if ttl is not None else self._default_ttl)
+        except _REDIS_ERR:
+            logger.warning("Cache raw set skipped for key %s", key)
 
     async def delete(self, *keys: str) -> int:
         try:

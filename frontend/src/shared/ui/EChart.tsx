@@ -1,5 +1,5 @@
-import ReactECharts from "echarts-for-react";
-import * as echarts from "echarts";
+import ReactEChartsCore from "echarts-for-react/lib/core";
+import { echarts } from "./echartsCore";
 import { useTheme } from "@/app/theme-context";
 import type { ThemePalette } from "@/app/theme";
 
@@ -47,7 +47,8 @@ export function EChart({ option, height = 300, silent = false, onEvents, group, 
   const { colors } = useTheme();
   const themed = withChartTheme(option, colors);
   return (
-    <ReactECharts
+    <ReactEChartsCore
+      echarts={echarts}
       option={silent ? { ...themed, animation: false, tooltip: { show: false } } : themed}
       notMerge lazyUpdate onEvents={onEvents}
       onChartReady={(instance) => {
