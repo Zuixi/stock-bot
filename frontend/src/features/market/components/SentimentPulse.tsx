@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Segmented, Skeleton, Tag } from "antd";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import * as echarts from "echarts";
+import { echarts } from "@/shared/ui/echartsCore";
 import { EChart } from "@/shared/ui/EChart";
 import { formatCnDate, qualityBadgeText, useIsNarrowViewport } from "@/shared/ui";
 import { useTheme } from "@/app/theme-context";

@@ -15,6 +15,7 @@ import {
   RiskPortfolioView,
   RiskPositionsView,
   RiskRulesAuditView,
+  RiskSectionGuard,
   RiskSystemicView,
 } from "@/features/risk";
 import "@/features/risk/risk.css";
@@ -147,19 +148,39 @@ export default function RiskPage() {
     }
 
     if (pathname === "/risk/positions") {
-      return <RiskPositionsView dashboard={dashboard} />;
+      return (
+        <RiskSectionGuard title="个股防线台账" resetKey={`${pathname}:${source}:${windowDays}`}>
+          <RiskPositionsView dashboard={dashboard} />
+        </RiskSectionGuard>
+      );
     }
     if (pathname === "/risk/portfolio") {
-      return <RiskPortfolioView dashboard={dashboard} source={source} />;
+      return (
+        <RiskSectionGuard title="组合暴露与压测" resetKey={`${pathname}:${source}:${windowDays}`}>
+          <RiskPortfolioView dashboard={dashboard} source={source} />
+        </RiskSectionGuard>
+      );
     }
-    return <RiskOverviewView dashboard={dashboard} />;
+    return (
+      <RiskSectionGuard title="风控驾驶舱" resetKey={`${pathname}:${source}:${windowDays}`}>
+        <RiskOverviewView dashboard={dashboard} />
+      </RiskSectionGuard>
+    );
   };
 
   let body: React.ReactNode;
   if (pathname === "/risk/systemic") {
-    body = <RiskSystemicView />;
+    body = (
+      <RiskSectionGuard title="系统性风险预案" resetKey={pathname}>
+        <RiskSystemicView />
+      </RiskSectionGuard>
+    );
   } else if (pathname === "/risk/rules") {
-    body = <RiskRulesAuditView />;
+    body = (
+      <RiskSectionGuard title="规则引擎与审计" resetKey={pathname}>
+        <RiskRulesAuditView />
+      </RiskSectionGuard>
+    );
   } else {
     body = renderPortfolioBoundBody();
   }
