@@ -33,7 +33,12 @@ function deepMerge(defaults: Record<string, unknown>, option: Record<string, unk
 
 function withChartTheme(option: Record<string, unknown>, c: ThemePalette): Record<string, unknown> {
   const axisDef = { axisLabel: { color: c.textSecondary }, axisLine: { lineStyle: { color: c.border } }, splitLine: { lineStyle: { color: c.border } } };
-  const defaults: Record<string, unknown> = { backgroundColor: "transparent", textStyle: { color: c.textSecondary }, legend: { textStyle: { color: c.textSecondary } } };
+  const defaults: Record<string, unknown> = {
+    backgroundColor: "transparent",
+    textStyle: { color: c.textSecondary },
+    legend: { textStyle: { color: c.textSecondary } },
+    tooltip: { confine: true },
+  };
   const norm: Record<string, unknown> = { ...option };
   for (const axisKey of ["xAxis", "yAxis"] as const) {
     if (option[axisKey] != null) {
@@ -58,7 +63,13 @@ export const EChart = memo(function EChart({
 }: Props) {
   const { colors } = useTheme();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const instanceRef = useRef<{ resize?: () => void } | null>(null);
+  const instanceRef = useRef<{
+    resize?: (opts?: { width?: number; height?: number }) => void;
+    isDisposed?: () => boolean;
+  } | null>(null);
+  const heightRef = useRef(height);
+  heightRef.current = height;
+  const readyRafRef = useRef<number | null>(null);
 
   const themed = useMemo(() => withChartTheme(option, colors), [option, colors]);
   const finalOption = useMemo(
@@ -80,15 +91,13 @@ export const EChart = memo(function EChart({
 
   const syncSize = useCallback(() => {
     const el = wrapperRef.current;
-    const inst = instanceRef.current as
-      | { resize?: (opts?: { width?: number; height?: number }) => void; isDisposed?: () => boolean }
-      | null;
+    const inst = instanceRef.current;
     if (!el || !inst?.resize || inst.isDisposed?.()) return;
     const w = Math.floor(el.clientWidth);
     if (w > 0) {
-      inst.resize({ width: w, height });
+      inst.resize({ width: w, height: heightRef.current });
     }
-  }, [height]);
+  }, []);
 
   useEffect(() => {
     const el = wrapperRef.current;
@@ -105,20 +114,34 @@ export const EChart = memo(function EChart({
     return () => {
       observer.disconnect();
       if (rafId != null) window.cancelAnimationFrame(rafId);
+      if (readyRafRef.current != null) {
+        window.cancelAnimationFrame(readyRafRef.current);
+        readyRafRef.current = null;
+      }
       instanceRef.current = null;
     };
   }, [syncSize]);
 
+  useEffect(() => {
+    syncSize();
+  }, [height, syncSize]);
+
   const handleChartReady = useCallback(
     (instance: unknown) => {
-      instanceRef.current = instance as { resize?: () => void };
+      instanceRef.current = instance as {
+        resize?: (opts?: { width?: number; height?: number }) => void;
+        isDisposed?: () => boolean;
+      };
       if (group) {
         (instance as { group?: string }).group = group;
         echarts.connect(group);
       }
-      // Ensure canvas snaps to exact container width even if ResizeObserver fired pre-ready.
       syncSize();
-      window.requestAnimationFrame(syncSize);
+      if (readyRafRef.current != null) window.cancelAnimationFrame(readyRafRef.current);
+      readyRafRef.current = window.requestAnimationFrame(() => {
+        readyRafRef.current = null;
+        syncSize();
+      });
       onChartReady?.(instance);
     },
     [group, onChartReady, syncSize],

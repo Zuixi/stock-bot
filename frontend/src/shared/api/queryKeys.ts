@@ -7,6 +7,8 @@ export const QUERY_KEYS = {
   strategies: ["strategies"] as const,
   strategyEvaluate: ["strategies", "evaluate"] as const,
   journal: ["journal"] as const,
+  riskDashboard: ["risk-dashboard"] as const,
+  riskStressTest: ["risk-stress-test"] as const,
 } as const;
 
 export function invalidateWatchlistRelated(qc: QueryClient): Promise<void[]> {
@@ -15,6 +17,8 @@ export function invalidateWatchlistRelated(qc: QueryClient): Promise<void[]> {
     qc.invalidateQueries({ queryKey: QUERY_KEYS.triage }),
     qc.invalidateQueries({ queryKey: ["triage"] }),
     qc.invalidateQueries({ queryKey: QUERY_KEYS.strategyEvaluate }),
+    qc.invalidateQueries({ queryKey: QUERY_KEYS.riskDashboard }),
+    qc.invalidateQueries({ queryKey: QUERY_KEYS.riskStressTest }),
   ]);
 }
 

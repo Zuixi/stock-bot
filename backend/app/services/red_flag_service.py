@@ -298,8 +298,20 @@ async def load_stock_red_flags(
                         tail = bars[-4:]
                         devs: list[float | None] = []
                         for i in range(1, len(tail)):
-                            sp = reg.pct_change(tail[i].close, tail[i - 1].close)
-                            ip = b_map.get(tail[i].trade_date)
+                            prev_bar, curr_bar = tail[i - 1], tail[i]
+                            if (
+                                prev_bar.adj_factor is not None
+                                and curr_bar.adj_factor is not None
+                                and prev_bar.adj_factor > 0
+                                and curr_bar.adj_factor > 0
+                            ):
+                                sp = reg.pct_change(
+                                    curr_bar.close * curr_bar.adj_factor,
+                                    prev_bar.close * prev_bar.adj_factor,
+                                )
+                            else:
+                                sp = reg.pct_change(curr_bar.close, prev_bar.close)
+                            ip = b_map.get(curr_bar.trade_date)
                             devs.append(reg.daily_deviation(sp, ip))
                         dev3 = reg.window_sum(devs, reg.WINDOW_DAYS)
                         best_status = "watch"

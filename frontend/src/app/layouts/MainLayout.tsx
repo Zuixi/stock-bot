@@ -164,11 +164,11 @@ export function MainLayout() {
       if (!isAuthenticated || !node.path) return;
       if (node.path === "/risk") {
         prefetchRiskEntry(queryClient);
-      } else if (node.path === "/sentiment") {
+      } else if (node.path === "/sentiment" && hasPermission("research:read")) {
         prefetchSentimentNavPath("/sentiment", queryClient);
       }
     },
-    [isAuthenticated, queryClient],
+    [hasPermission, isAuthenticated, queryClient],
   );
 
   const handleSideNavHover = useCallback(
