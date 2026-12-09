@@ -17,6 +17,11 @@ import {
   type StrategyItem,
 } from "@/shared/api/strategy";
 import { addWatchlistItem } from "@/shared/api/watchlist";
+import {
+  invalidateStrategyRelated,
+  invalidateWatchlistRelated,
+  QUERY_KEYS,
+} from "@/shared/api/queryKeys";
 import { formatAsOfDate } from "@/shared/ui";
 import { SignalEvidenceDrawer } from "./SignalEvidenceDrawer";
 import { StrategyReportTab } from "./StrategyReportTab";
@@ -100,7 +105,7 @@ export function StrategyWorkbench() {
   const lastBacktestKeyRef = useRef<string | null>(null);
 
   const strategiesQuery = useQuery({
-    queryKey: ["strategies"],
+    queryKey: QUERY_KEYS.strategies,
     queryFn: fetchStrategies,
     staleTime: 60_000,
     retry: 1,
@@ -142,7 +147,7 @@ export function StrategyWorkbench() {
   }, [draftConfig]);
 
   const evaluateQuery = useQuery({
-    queryKey: ["strategies", "evaluate", selectedStrategy?.id ?? "default", debouncedConfig],
+    queryKey: [...QUERY_KEYS.strategyEvaluate, selectedStrategy?.id ?? "default", debouncedConfig],
     queryFn: () =>
       evaluateStrategy(debouncedConfig, {
         strategy_id: selectedStrategy?.is_template ? undefined : selectedStrategy?.id,
@@ -228,7 +233,7 @@ export function StrategyWorkbench() {
       setSelectedId(created.id);
       setSavedConfig(cloneConfig(created.config));
       setDraftConfig(cloneConfig(created.config));
-      queryClient.invalidateQueries({ queryKey: ["strategies"] });
+      void invalidateStrategyRelated(queryClient);
       messageApi.success(`已保存策略「${created.name}」`);
     },
     onError: (err) => {
@@ -248,7 +253,7 @@ export function StrategyWorkbench() {
     },
     onSuccess: (updated) => {
       setSavedConfig(cloneConfig(updated.config));
-      queryClient.invalidateQueries({ queryKey: ["strategies"] });
+      void invalidateStrategyRelated(queryClient);
       messageApi.success("策略参数已保存");
     },
     onError: (err) => {
@@ -264,7 +269,7 @@ export function StrategyWorkbench() {
     mutationFn: (id: string) => deleteStrategy(id),
     onSuccess: () => {
       setSelectedId("");
-      queryClient.invalidateQueries({ queryKey: ["strategies"] });
+      void invalidateStrategyRelated(queryClient);
       messageApi.success("已删除策略");
     },
     onError: (err) => {
@@ -309,8 +314,7 @@ export function StrategyWorkbench() {
           next.add(symbol);
           return next;
         });
-        queryClient.invalidateQueries({ queryKey: ["watchlists"] });
-        queryClient.invalidateQueries({ queryKey: ["triage"] });
+        void invalidateWatchlistRelated(queryClient);
         messageApi.success(`已将 ${symbol} 加入自选`);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {

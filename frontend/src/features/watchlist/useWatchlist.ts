@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { message } from "antd";
 import { useAuth } from "@/features/auth";
 import { addWatchlistItem, fetchWatchlists, removeWatchlistItem, type Watchlist } from "@/shared/api/watchlist";
+import { invalidateWatchlistRelated, QUERY_KEYS } from "@/shared/api/queryKeys";
 import { useWatchlistStore } from "./store";
 
 const mergeInFlight = new Map<string, Promise<void>>();
@@ -15,7 +16,7 @@ export function useWatchlist() {
   const accountReady = isAuthReady && isAuthenticated && Boolean(user?.id);
 
   const { data: watchlistsData, isLoading, refetch } = useQuery<Watchlist[]>({
-    queryKey: ["watchlists", user?.id],
+    queryKey: [...QUERY_KEYS.watchlists, user?.id],
     queryFn: fetchWatchlists,
     enabled: accountReady,
     staleTime: 30_000,
@@ -53,7 +54,7 @@ export function useWatchlist() {
       const synced = toSync.length - failed.length;
       if (synced > 0) message.success(`已把 ${synced} 只本地自选同步到账户`);
       if (failed.length > 0) message.warning(`${failed.length} 只本地自选同步失败，稍后会重试`);
-      await queryClient.invalidateQueries({ queryKey: ["watchlists", user.id] });
+      await invalidateWatchlistRelated(queryClient);
     })();
     mergeInFlight.set(user.id, job);
     void job.finally(() => mergeInFlight.delete(user.id));
@@ -62,9 +63,8 @@ export function useWatchlist() {
   const items = accountReady ? Array.from(new Set([...serverSymbols, ...syncingSymbols])) : localStore.items;
 
   const invalidate = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["watchlists", user?.id] });
-    queryClient.invalidateQueries({ queryKey: ["triage"] });
-  }, [queryClient, user?.id]);
+    void invalidateWatchlistRelated(queryClient);
+  }, [queryClient]);
 
   const addMutation = useMutation({
     mutationFn: (symbol: string) => addWatchlistItem({ symbol }),

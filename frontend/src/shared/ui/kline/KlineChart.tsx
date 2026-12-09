@@ -1,7 +1,8 @@
-import ReactECharts from "echarts-for-react";
+import ReactEChartsCore from "echarts-for-react/lib/core";
+import { echarts } from "@/shared/ui/echartsCore";
 import { AimOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Empty, Segmented, Space, Spin, Tooltip as AntTooltip } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTheme } from "@/app/theme-context";
 import { useIsNarrowViewport } from "@/shared/ui";
@@ -14,6 +15,8 @@ const DEFAULT_VISIBLE_MAS: MaKey[] = ["MA5", "MA10", "MA20"];
 const FOCUS_HALF_WINDOW = 20;
 const RIBBON_HEIGHT = 19;
 const ADJUST_OPTIONS = [{ label: "不复权", value: "raw" }, { label: "前复权", value: "qfq" }];
+const FREQ_OPTIONS = [{ label: "日K", value: "day" }, { label: "周K", value: "week" }, { label: "月K", value: "month" }];
+const KLINE_CHART_STYLE = { height: 400 } as const;
 
 interface AxisPointerEvent { axesInfo?: Array<{ axisDim?: string; axisIndex?: number; value?: unknown }>; }
 
@@ -26,7 +29,7 @@ export interface KlineChartProps {
   focusRequest?: KlineFocusRequest;
 }
 
-export function KlineChart({ title, queryKey, fetcher, showAdjust = false, eventMarkers, focusRequest }: KlineChartProps) {
+export const KlineChart = memo(function KlineChart({ title, queryKey, fetcher, showAdjust = false, eventMarkers, focusRequest }: KlineChartProps) {
   const { colors } = useTheme();
   const narrow = useIsNarrowViewport();
   const [freq, setFreq] = useState<KlineFreq>("day");
@@ -36,7 +39,7 @@ export function KlineChart({ title, queryKey, fetcher, showAdjust = false, event
   const [chartEpoch, setChartEpoch] = useState(0);
   const [retrying, setRetrying] = useState(false);
 
-  const chartRef = useRef<InstanceType<typeof ReactECharts> | null>(null);
+  const chartRef = useRef<InstanceType<typeof ReactEChartsCore> | null>(null);
   const hoverRaf = useRef<number | null>(null);
   const pendingHover = useRef<number | null>(null);
 
@@ -47,10 +50,18 @@ export function KlineChart({ title, queryKey, fetcher, showAdjust = false, event
     refetchInterval: (q) => (q.state.data?.adjustAvailable === false ? 10_000 : false),
   });
 
-  const handleRetry = async () => {
+  const handleRetry = useCallback(async () => {
     setRetrying(true);
     try { await refetch(); } finally { setRetrying(false); }
-  };
+  }, [refetch]);
+
+  const handleChartReady = useCallback(() => setChartEpoch((n) => n + 1), []);
+  const handleResetZoom = useCallback(
+    () => chartRef.current?.getEchartsInstance()?.dispatchAction({ type: "dataZoom", start: 0, end: 100 }),
+    [],
+  );
+  const handleFreqChange = useCallback((v: string | number) => setFreq(v as KlineFreq), []);
+  const handleAdjustChange = useCallback((v: string | number) => setAdjust(v as AdjustMode), []);
 
   const points = useMemo(() => aggregateDaily(data?.points ?? [], freq), [data, freq]);
   const maSeries = useMemo(() => {
@@ -146,14 +157,14 @@ export function KlineChart({ title, queryKey, fetcher, showAdjust = false, event
       title={title} size="small"
       extra={
         <Space size={8} wrap style={{ justifyContent: "flex-end" }}>
-          <Segmented size="small" value={freq} onChange={(v) => setFreq(v as KlineFreq)} options={[{ label: "日K", value: "day" }, { label: "周K", value: "week" }, { label: "月K", value: "month" }]} />
+          <Segmented size="small" value={freq} onChange={handleFreqChange} options={FREQ_OPTIONS} />
           {showAdjust && (data?.adjustAvailable ? (
-            <Segmented size="small" value={adjust} onChange={(v) => setAdjust(v as AdjustMode)} options={ADJUST_OPTIONS} />
+            <Segmented size="small" value={adjust} onChange={handleAdjustChange} options={ADJUST_OPTIONS} />
           ) : (
             <AntTooltip title="复权数据后台拉取中，稍后自动可用"><Segmented size="small" disabled value="raw" options={ADJUST_OPTIONS} /></AntTooltip>
           ))}
           <AntTooltip title="重置缩放">
-            <Button size="small" type="text" icon={<AimOutlined />} onClick={() => chartRef.current?.getEchartsInstance()?.dispatchAction({ type: "dataZoom", start: 0, end: 100 })} />
+            <Button size="small" type="text" icon={<AimOutlined />} onClick={handleResetZoom} />
           </AntTooltip>
         </Space>
       }
@@ -189,7 +200,7 @@ export function KlineChart({ title, queryKey, fetcher, showAdjust = false, event
                 );
               })}
             </div>
-            <ReactECharts ref={chartRef} option={option} notMerge lazyUpdate style={{ height: 400 }} onChartReady={() => setChartEpoch((n) => n + 1)} />
+            <ReactEChartsCore ref={chartRef} echarts={echarts} option={option} notMerge lazyUpdate style={KLINE_CHART_STYLE} onChartReady={handleChartReady} />
           </div>
         </div>
       ) : (
@@ -197,4 +208,4 @@ export function KlineChart({ title, queryKey, fetcher, showAdjust = false, event
       )}
     </Card>
   );
-}
+});

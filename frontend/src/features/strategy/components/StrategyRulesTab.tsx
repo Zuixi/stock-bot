@@ -13,6 +13,7 @@ import type {
   WeightingMode,
 } from "@/shared/api/strategy";
 import { fetchSwIndustryTree } from "@/shared/api/swIndustry";
+import { QUERY_KEYS } from "@/shared/api/queryKeys";
 import { fmtFixed, fmtMultiple } from "@/shared/ui";
 
 export interface StrategyRulesTabProps {
@@ -133,7 +134,7 @@ export function StrategyRulesTab({
   const [openStep, setOpenStep] = useState<number | null>(0);
 
   const swTreeQuery = useQuery({
-    queryKey: ["sw-industry-tree"],
+    queryKey: QUERY_KEYS.swIndustryTree,
     queryFn: fetchSwIndustryTree,
     staleTime: 10 * 60_000,
     retry: 1,

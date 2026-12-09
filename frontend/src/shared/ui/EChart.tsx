@@ -1,5 +1,6 @@
-import ReactECharts from "echarts-for-react";
-import * as echarts from "echarts";
+import { memo, useCallback, useMemo } from "react";
+import ReactEChartsCore from "echarts-for-react/lib/core";
+import { echarts } from "./echartsCore";
 import { useTheme } from "@/app/theme-context";
 import type { ThemePalette } from "@/app/theme";
 
@@ -43,22 +44,39 @@ function withChartTheme(option: Record<string, unknown>, c: ThemePalette): Recor
   return deepMerge(defaults, norm);
 }
 
-export function EChart({ option, height = 300, silent = false, onEvents, group, onChartReady }: Props) {
+const CANVAS_OPTS = { renderer: "canvas" as const };
+
+export const EChart = memo(function EChart({ option, height = 300, silent = false, onEvents, group, onChartReady }: Props) {
   const { colors } = useTheme();
-  const themed = withChartTheme(option, colors);
+  const themed = useMemo(() => withChartTheme(option, colors), [option, colors]);
+  const finalOption = useMemo(
+    () => (silent ? { ...themed, animation: false, tooltip: { show: false } } : themed),
+    [silent, themed],
+  );
+  const style = useMemo(() => ({ height, width: "100%" }), [height]);
+  const handleChartReady = useCallback(
+    (instance: unknown) => {
+      if (group) {
+        (instance as { group?: string }).group = group;
+        echarts.connect(group);
+      }
+      onChartReady?.(instance);
+    },
+    [group, onChartReady],
+  );
   return (
-    <ReactECharts
-      option={silent ? { ...themed, animation: false, tooltip: { show: false } } : themed}
-      notMerge lazyUpdate onEvents={onEvents}
-      onChartReady={(instance) => {
-        if (group) { (instance as { group?: string }).group = group; echarts.connect(group); }
-        onChartReady?.(instance);
-      }}
-      style={{ height, width: "100%" }}
-      opts={{ renderer: "canvas" }}
+    <ReactEChartsCore
+      echarts={echarts}
+      option={finalOption}
+      notMerge
+      lazyUpdate
+      onEvents={onEvents}
+      onChartReady={handleChartReady}
+      style={style}
+      opts={CANVAS_OPTS}
     />
   );
-}
+});
 
 function downsample<T>(data: T[], maxPoints: number): T[] {
   if (maxPoints <= 0 || data.length <= maxPoints) return data;

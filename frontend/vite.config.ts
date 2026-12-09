@@ -2,11 +2,47 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 
+function getPackageName(id: string): string | null {
+  const normalized = id.replace(/\\/g, "/");
+  const marker = "/node_modules/";
+  const idx = normalized.lastIndexOf(marker);
+  if (idx === -1) return null;
+  const rest = normalized.slice(idx + marker.length);
+  const parts = rest.split("/");
+  if (parts[0]?.startsWith("@") && parts.length >= 2) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return parts[0] ?? null;
+}
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const pkg = getPackageName(id);
+          if (!pkg) return undefined;
+          if (pkg === "react" || pkg === "react-dom" || pkg === "react-router-dom" || pkg === "react-router" || pkg === "scheduler") {
+            return "vendor-react";
+          }
+          if (pkg === "echarts" || pkg === "zrender" || pkg === "echarts-for-react") {
+            return "vendor-echarts";
+          }
+          if (pkg === "antd" || pkg.startsWith("@ant-design/") || pkg.startsWith("rc-") || pkg.startsWith("@rc-component/")) {
+            return "vendor-antd";
+          }
+          if (pkg.startsWith("@tanstack/")) {
+            return "vendor-query";
+          }
+          return undefined;
+        },
+      },
     },
   },
   server: {
