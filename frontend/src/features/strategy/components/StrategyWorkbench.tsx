@@ -32,6 +32,7 @@ const DEFAULT_STRATEGY_CONFIG: StrategyConfig = {
     exclude_new_days: 180,
     exclude_unlock_days: 30,
     exclude_regulatory: true,
+    exclude_company_red_flags: true,
     exclude_bse: false,
     min_avg_amount_yi: 0.8,
     sw_l1_allow: [],
@@ -39,6 +40,7 @@ const DEFAULT_STRATEGY_CONFIG: StrategyConfig = {
   factors: {
     max_pe_ttm: 30,
     min_roe: 14,
+    min_ocf_to_net_profit: 0.8,
     max_pb: null,
     min_dv_ratio: null,
     min_trend_r2: 0.35,

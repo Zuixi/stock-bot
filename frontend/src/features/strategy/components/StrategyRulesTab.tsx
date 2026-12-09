@@ -46,6 +46,7 @@ function summarizeUniverse(u: UniverseRules): string {
   const flags: string[] = [];
   if (u.exclude_st) flags.push("去ST");
   if (u.exclude_regulatory) flags.push("去监管风险");
+  if (u.exclude_company_red_flags !== false) flags.push("去质押/非标红线");
   if (u.exclude_bse) flags.push("去北交所");
   flags.push(`上市≥${u.exclude_new_days}天`);
   flags.push(`日均成交≥${fmtFixed(u.min_avg_amount_yi, 1, "亿")}`);
@@ -57,6 +58,9 @@ function summarizeFactors(f: FactorRules): string {
   const parts: string[] = [];
   if (f.max_pe_ttm !== null) parts.push(`PE≤${fmtFixed(f.max_pe_ttm, 0)}`);
   if (f.min_roe !== null) parts.push(`ROE≥${fmtFixed(f.min_roe, 0, "%")}`);
+  if (f.min_ocf_to_net_profit !== null && f.min_ocf_to_net_profit !== undefined) {
+    parts.push(`净现比≥${fmtFixed(f.min_ocf_to_net_profit, 1)}`);
+  }
   if (f.max_pb !== null) parts.push(`PB≤${fmtFixed(f.max_pb, 1)}`);
   if (f.min_dv_ratio !== null) parts.push(`股息≥${fmtFixed(f.min_dv_ratio, 1, "%")}`);
   if (f.min_trend_r2 !== null) parts.push(`R²≥${fmtFixed(f.min_trend_r2, 2)}`);
@@ -262,6 +266,14 @@ export function StrategyRulesTab({
                 <label className="strategy-switch-item">
                   <Switch
                     size="small"
+                    checked={config.universe.exclude_company_red_flags !== false}
+                    onChange={(v) => updateUniverse("exclude_company_red_flags", v)}
+                  />
+                  <span>剔除公司排雷红线（高质押/非标审计）</span>
+                </label>
+                <label className="strategy-switch-item">
+                  <Switch
+                    size="small"
                     checked={config.universe.exclude_bse}
                     onChange={(v) => updateUniverse("exclude_bse", v)}
                   />
@@ -384,6 +396,17 @@ export function StrategyRulesTab({
                   unit="%"
                   digits={0}
                   onChange={(v) => updateFactors("min_roe", v)}
+                />
+                <NullableSlider
+                  label="净现比下限"
+                  value={config.factors.min_ocf_to_net_profit ?? null}
+                  defaultValue={0.8}
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  unit=" 倍"
+                  digits={1}
+                  onChange={(v) => updateFactors("min_ocf_to_net_profit", v)}
                 />
                 <NullableSlider
                   label="市净率上限"

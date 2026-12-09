@@ -7,8 +7,10 @@ import bisect
 import hashlib
 import json
 import logging
+import time
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 import orjson
@@ -16,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis import CacheClient
+from app.models.company_dossier import CompanyAuditOpinion, CompanyPledgeStat
 from app.models.daily_basic import DailyBasicIndicator
 from app.models.feature import StockFeature
 from app.models.financial import FinancialMetric, FinancialReportVersion
@@ -26,6 +29,7 @@ from app.models.quote import DailyQuote
 from app.models.stock import Stock
 from app.models.strategy import UserStrategy
 from app.models.sw_industry import SwIndustryClass, SwIndustryMember, SwIndustryMemberPeriod
+from app.models.watchlist import UserWatchlist, UserWatchlistItem
 from app.schemas.strategy import (
     StrategyBacktestIn,
     StrategyBacktestOut,
@@ -45,6 +49,32 @@ logger = logging.getLogger(__name__)
 
 _EVAL_CACHE_TTL = 120
 _BACKTEST_CACHE_TTL = 300
+_SNAPSHOT_MEM_TTL = 600.0
+_SNAPSHOT_MEM_MAX = 4
+_RETURNS_MEM_MAX = 600
+_BACKTEST_SEMAPHORE = asyncio.Semaphore(2)
+_SNAPSHOT_LOCK = asyncio.Lock()
+
+
+@dataclass(frozen=True)
+class _DailySnapshotBundle:
+    created_mono: float
+    as_of: date
+    rows: tuple[StockSnapshotRow, ...]
+    sid_by_symbol: dict[str, int]
+    mv_entries: tuple[tuple[str | None, float], ...]
+
+
+_SNAPSHOT_CACHE: dict[tuple[date, int], _DailySnapshotBundle] = {}
+_RETURNS_60D_CACHE: dict[tuple[date, str], list[float]] = {}
+
+
+def clear_strategy_memory_caches() -> None:
+    """Clear in-process snapshot & 60D return caches (useful for tests/refresh)."""
+    _SNAPSHOT_CACHE.clear()
+    _RETURNS_60D_CACHE.clear()
+
+
 _TS_SUFFIX: dict[str, str] = {
     "Shanghai_Stocks": ".SH",
     "Shenzen_Stocks": ".SZ",
@@ -264,8 +294,336 @@ async def _load_regulatory_symbols(cache: CacheClient) -> set[str]:
 # ── Evaluate ──────────────────────────────────────────────────────────────────
 
 
+async def _load_user_watchlist_symbols(db: AsyncSession, user_id: uuid.UUID | str) -> list[str]:
+    try:
+        uid = _to_uuid(user_id)
+        stmt = (
+            select(UserWatchlistItem.symbol)
+            .join(UserWatchlist, UserWatchlistItem.watchlist_id == UserWatchlist.id)
+            .where(UserWatchlist.user_id == uid)
+            .distinct()
+        )
+        return [str(s) for s in (await db.execute(stmt)).scalars().all() if s]
+    except Exception:
+        logger.warning("Failed to load user watchlist symbols for strategy diff", exc_info=True)
+        return []
+
+
+async def _load_dossier_red_flags(
+    db: AsyncSession, as_of: date
+) -> tuple[dict[int, float], set[int]]:
+    """Return (latest_pledge_ratio_by_sid, non_std_audit_sids) gracefully."""
+    pledge_by_sid: dict[int, float] = {}
+    non_std_audit_sids: set[int] = set()
+    try:
+        p_stmt = (
+            select(CompanyPledgeStat.stock_id, CompanyPledgeStat.pledge_ratio)
+            .where(
+                CompanyPledgeStat.end_date <= as_of,
+                CompanyPledgeStat.pledge_ratio.is_not(None),
+            )
+            .distinct(CompanyPledgeStat.stock_id)
+            .order_by(CompanyPledgeStat.stock_id, CompanyPledgeStat.end_date.desc())
+        )
+        for sid, pr in (await db.execute(p_stmt)).all():
+            if pr is not None:
+                pledge_by_sid[int(sid)] = float(pr)
+    except Exception:
+        logger.debug("CompanyPledgeStat unavailable; skipping pledge red-flag filter")
+    try:
+        a_stmt = (
+            select(CompanyAuditOpinion.stock_id, CompanyAuditOpinion.audit_result)
+            .where(
+                func.coalesce(CompanyAuditOpinion.ann_date, CompanyAuditOpinion.end_date) <= as_of,
+            )
+            .distinct(CompanyAuditOpinion.stock_id)
+            .order_by(CompanyAuditOpinion.stock_id, CompanyAuditOpinion.end_date.desc())
+        )
+        for sid, res in (await db.execute(a_stmt)).all():
+            if res and "标准无保留" not in str(res):
+                non_std_audit_sids.add(int(sid))
+    except Exception:
+        logger.debug("CompanyAuditOpinion unavailable; skipping audit red-flag filter")
+    return pledge_by_sid, non_std_audit_sids
+
+
+async def _get_or_load_daily_snapshot(
+    db: AsyncSession, cache: CacheClient, as_of: date, unlock_days: int
+) -> _DailySnapshotBundle:
+    """Load daily cross-section snapshot ONCE per (as_of, unlock_days) across all slider drags."""
+    key = (as_of, unlock_days)
+    now = time.monotonic()
+    cached = _SNAPSHOT_CACHE.get(key)
+    if cached is not None and (now - cached.created_mono) < _SNAPSHOT_MEM_TTL:
+        return cached
+
+    async with _SNAPSHOT_LOCK:
+        cached = _SNAPSHOT_CACHE.get(key)
+        if cached is not None and (time.monotonic() - cached.created_mono) < _SNAPSHOT_MEM_TTL:
+            return cached
+
+        recent_20_dates = (
+            (
+                await db.execute(
+                    select(DailyQuote.trade_date)
+                    .where(DailyQuote.trade_date <= as_of)
+                    .distinct()
+                    .order_by(DailyQuote.trade_date.desc())
+                    .limit(20)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        min_20d = recent_20_dates[-1] if recent_20_dates else as_of
+
+        avg_amt_sub = (
+            select(
+                DailyQuote.stock_id.label("stock_id"),
+                (func.avg(DailyQuote.amount) / 100000.0).label("avg_amount_yi"),
+            )
+            .where(DailyQuote.trade_date >= min_20d, DailyQuote.trade_date <= as_of)
+            .group_by(DailyQuote.stock_id)
+            .subquery()
+        )
+
+        feat_date = (
+            await db.execute(
+                select(func.max(StockFeature.asof_date)).where(
+                    StockFeature.asof_date <= as_of, StockFeature.window_days == 60
+                )
+            )
+        ).scalar_one_or_none()
+
+        core_stmt = (
+            select(
+                Stock.id,
+                Stock.symbol,
+                Stock.name,
+                Stock.exchange,
+                Stock.list_date,
+                DailyBasicIndicator.close.label("db_close"),
+                DailyBasicIndicator.pe_ttm,
+                DailyBasicIndicator.pb,
+                DailyBasicIndicator.dv_ratio,
+                DailyBasicIndicator.total_mv,
+                DailyQuote.close.label("q_close"),
+                DailyQuote.pct_chg,
+                avg_amt_sub.c.avg_amount_yi,
+                StockFeature.trend_r2,
+                StockFeature.ma_bullish,
+                StockFeature.annual_volatility,
+                StockFeature.total_return,
+            )
+            .outerjoin(
+                DailyBasicIndicator,
+                (DailyBasicIndicator.stock_id == Stock.id)
+                & (DailyBasicIndicator.trade_date == as_of),
+            )
+            .outerjoin(
+                DailyQuote,
+                (DailyQuote.stock_id == Stock.id) & (DailyQuote.trade_date == as_of),
+            )
+            .outerjoin(avg_amt_sub, avg_amt_sub.c.stock_id == Stock.id)
+            .outerjoin(
+                StockFeature,
+                (StockFeature.stock_id == Stock.id)
+                & (StockFeature.window_days == 60)
+                & (StockFeature.asof_date == feat_date if feat_date is not None else False),
+            )
+            .where(
+                (Stock.list_status == "L") | (Stock.list_status.is_(None)),
+                (Stock.delist_date.is_(None)) | (Stock.delist_date > as_of),
+            )
+        )
+        core_rows = (await db.execute(core_stmt)).all()
+
+        # Single PIT query for both ROE and OCF/NetProfit (bounded to recent 550d reports)
+        ann_expr = func.coalesce(FinancialReportVersion.f_ann_date, FinancialReportVersion.ann_date)
+        fin_stmt = (
+            select(
+                FinancialMetric.stock_id,
+                FinancialMetric.metric_key,
+                FinancialMetric.value,
+                ann_expr.label("ann_date"),
+            )
+            .join(
+                FinancialReportVersion,
+                FinancialMetric.report_version_id == FinancialReportVersion.id,
+            )
+            .where(
+                FinancialMetric.metric_key.in_(("roe", "ocf_to_net_profit")),
+                FinancialMetric.value.is_not(None),
+                ann_expr.is_not(None),
+                ann_expr <= as_of,
+                FinancialReportVersion.end_date >= as_of - timedelta(days=550),
+            )
+            .distinct(FinancialMetric.stock_id, FinancialMetric.metric_key)
+            .order_by(
+                FinancialMetric.stock_id,
+                FinancialMetric.metric_key,
+                FinancialReportVersion.end_date.desc(),
+                ann_expr.desc(),
+                FinancialReportVersion.id.desc(),
+            )
+        )
+        roe_by_sid: dict[int, tuple[float, date]] = {}
+        ocf_by_sid: dict[int, float] = {}
+        for sid, mkey, val, ann in (await db.execute(fin_stmt)).all():
+            s_id = int(sid)
+            if mkey == "roe":
+                roe_by_sid[s_id] = (float(val), ann)
+            elif mkey == "ocf_to_net_profit":
+                ocf_by_sid[s_id] = float(val)
+
+        sw_l1_by_sym = await _load_sw_l1_by_symbol(db)
+        pledge_by_sid, non_std_audit_sids = await _load_dossier_red_flags(db, as_of)
+
+        unlock_ts_codes: set[str] = set()
+        if unlock_days > 0:
+            unlock_end = as_of + timedelta(days=unlock_days)
+            unlock_ts_codes = {
+                str(tc)
+                for tc in (
+                    await db.execute(
+                        select(ShareFloat.ts_code)
+                        .where(ShareFloat.float_date > as_of, ShareFloat.float_date <= unlock_end)
+                        .distinct()
+                    )
+                )
+                .scalars()
+                .all()
+            }
+        reg_symbols = await _load_regulatory_symbols(cache)
+
+        rows: list[StockSnapshotRow] = []
+        sid_by_symbol: dict[str, int] = {}
+        mv_entries: list[tuple[str | None, float]] = []
+
+        for r in core_rows:
+            sid_i = int(r.id)
+            sym = str(r.symbol)
+            exch = str(r.exchange)
+            ts_code = _to_ts_code(sym, exch)
+            sw_l1 = sw_l1_by_sym.get(sym)
+            close_val = (
+                float(r.q_close)
+                if r.q_close is not None
+                else (float(r.db_close) if r.db_close is not None else None)
+            )
+            roe_entry = roe_by_sid.get(sid_i)
+            sid_by_symbol[sym] = sid_i
+            if r.total_mv is not None and float(r.total_mv) > 0:
+                mv_entries.append((sw_l1, float(r.total_mv)))
+
+            rows.append(
+                StockSnapshotRow(
+                    symbol=sym,
+                    ts_code=ts_code,
+                    name=str(r.name),
+                    exchange=exch,
+                    list_date=r.list_date,
+                    is_st=regulatory_anomaly.is_st_name(r.name),
+                    sw_l1=sw_l1,
+                    close=close_val,
+                    change_pct=float(r.pct_chg) if r.pct_chg is not None else None,
+                    pe_ttm=float(r.pe_ttm) if r.pe_ttm is not None else None,
+                    pb=float(r.pb) if r.pb is not None else None,
+                    dv_ratio=float(r.dv_ratio) if r.dv_ratio is not None else None,
+                    avg_amount_yi=float(r.avg_amount_yi) if r.avg_amount_yi is not None else None,
+                    roe=roe_entry[0] if roe_entry else None,
+                    report_ann_date=roe_entry[1] if roe_entry else None,
+                    trend_r2=float(r.trend_r2) if r.trend_r2 is not None else None,
+                    ma_bullish=bool(r.ma_bullish) if r.ma_bullish is not None else None,
+                    annual_volatility=(
+                        float(r.annual_volatility) if r.annual_volatility is not None else None
+                    ),
+                    total_return_60d=(
+                        float(r.total_return) if r.total_return is not None else None
+                    ),
+                    has_upcoming_unlock=ts_code in unlock_ts_codes,
+                    is_regulatory_anomaly=sym in reg_symbols,
+                    ocf_to_net_profit=ocf_by_sid.get(sid_i),
+                    pledge_ratio_pct=pledge_by_sid.get(sid_i),
+                    has_non_std_audit=sid_i in non_std_audit_sids,
+                )
+            )
+
+        bundle = _DailySnapshotBundle(
+            created_mono=time.monotonic(),
+            as_of=as_of,
+            rows=tuple(rows),
+            sid_by_symbol=sid_by_symbol,
+            mv_entries=tuple(mv_entries),
+        )
+        if len(_SNAPSHOT_CACHE) >= _SNAPSHOT_MEM_MAX:
+            oldest = min(_SNAPSHOT_CACHE, key=lambda k: _SNAPSHOT_CACHE[k].created_mono)
+            _SNAPSHOT_CACHE.pop(oldest, None)
+        _SNAPSHOT_CACHE[key] = bundle
+        return bundle
+
+
+async def _load_returns_60d_cached(
+    db: AsyncSession, as_of: date, symbols: Sequence[str], sid_by_symbol: dict[str, int]
+) -> dict[str, list[float]]:
+    out: dict[str, list[float]] = {}
+    missing: list[str] = []
+    for s in symbols:
+        hit = _RETURNS_60D_CACHE.get((as_of, s))
+        if hit is not None:
+            out[s] = hit
+        elif s in sid_by_symbol:
+            missing.append(s)
+
+    if missing:
+        miss_sids = [sid_by_symbol[s] for s in missing]
+        sym_by_sid = {sid_by_symbol[s]: s for s in missing}
+        since_60d = as_of - timedelta(days=110)
+        q_stmt = (
+            select(
+                DailyQuote.stock_id,
+                DailyQuote.trade_date,
+                DailyQuote.close,
+                DailyQuote.adj_factor,
+            )
+            .where(
+                DailyQuote.stock_id.in_(miss_sids),
+                DailyQuote.trade_date >= since_60d,
+                DailyQuote.trade_date <= as_of,
+            )
+            .order_by(DailyQuote.stock_id, DailyQuote.trade_date.asc())
+        )
+        closes_by_sym: dict[str, list[float]] = {}
+        for sid, _td, cl, af in (await db.execute(q_stmt)).all():
+            sym_val = sym_by_sid.get(int(sid))
+            if sym_val and cl is not None and float(cl) > 0:
+                closes_by_sym.setdefault(sym_val, []).append(float(cl) * float(af or 1.0))
+        if len(_RETURNS_60D_CACHE) > _RETURNS_MEM_MAX:
+            _RETURNS_60D_CACHE.clear()
+        for sym in missing:
+            series = closes_by_sym.get(sym, [])
+            tail = series[-61:]
+            rets = (
+                [
+                    (tail[i] - tail[i - 1]) / tail[i - 1]
+                    for i in range(1, len(tail))
+                    if tail[i - 1] > 0
+                ]
+                if len(tail) >= 11
+                else []
+            )
+            _RETURNS_60D_CACHE[(as_of, sym)] = rets
+            if rets:
+                out[sym] = rets
+    return out
+
+
 async def evaluate_strategy(
-    db: AsyncSession, cache: CacheClient, payload: StrategyEvaluateIn
+    db: AsyncSession,
+    cache: CacheClient,
+    payload: StrategyEvaluateIn,
+    *,
+    user_id: uuid.UUID | str | None = None,
 ) -> StrategyEvaluateOut:
     as_of = (
         await db.execute(select(func.max(DailyBasicIndicator.trade_date)))
@@ -290,191 +648,33 @@ async def evaluate_strategy(
             benchmark_industry_weights={},
         )
 
+    held_symbols: list[str] = []
+    if payload.held_symbols is not None:
+        held_symbols = [s.strip() for s in payload.held_symbols if s and s.strip()]
+    elif payload.compare_watchlist and user_id is not None:
+        held_symbols = await _load_user_watchlist_symbols(db, user_id)
+
+    held_hash = (
+        hashlib.sha256(",".join(sorted(set(held_symbols))).encode()).hexdigest()[:8]
+        if held_symbols
+        else "none"
+    )
     cache_key = (
-        f"strategy:eval:v1:{as_of.isoformat()}:{_config_hash(payload.config)}:{payload.benchmark}"
+        f"strategy:eval:v2:{as_of.isoformat()}:{_config_hash(payload.config)}:"
+        f"{payload.benchmark}:{held_hash}"
     )
     if (cached := await cache.get(cache_key)) is not None:
         return StrategyEvaluateOut.model_validate(cached)
 
-    # 1. Recent 20 trading dates boundary + latest stock_features date <= as_of
-    recent_20_dates = (
-        (
-            await db.execute(
-                select(DailyQuote.trade_date)
-                .where(DailyQuote.trade_date <= as_of)
-                .distinct()
-                .order_by(DailyQuote.trade_date.desc())
-                .limit(20)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    min_20d = recent_20_dates[-1] if recent_20_dates else as_of
-
-    avg_amt_sub = (
-        select(
-            DailyQuote.stock_id.label("stock_id"),
-            (func.avg(DailyQuote.amount) / 100000.0).label("avg_amount_yi"),
-        )
-        .where(DailyQuote.trade_date >= min_20d, DailyQuote.trade_date <= as_of)
-        .group_by(DailyQuote.stock_id)
-        .subquery()
+    bundle = await _get_or_load_daily_snapshot(
+        db, cache, as_of, payload.config.universe.exclude_unlock_days
     )
 
-    feat_date = (
-        await db.execute(
-            select(func.max(StockFeature.asof_date)).where(
-                StockFeature.asof_date <= as_of, StockFeature.window_days == 60
-            )
-        )
-    ).scalar_one_or_none()
-
-    # 2. Core cross-section query (NO N+1)
-    core_stmt = (
-        select(
-            Stock.id,
-            Stock.symbol,
-            Stock.name,
-            Stock.exchange,
-            Stock.list_date,
-            DailyBasicIndicator.close.label("db_close"),
-            DailyBasicIndicator.pe_ttm,
-            DailyBasicIndicator.pb,
-            DailyBasicIndicator.dv_ratio,
-            DailyBasicIndicator.total_mv,
-            DailyQuote.close.label("q_close"),
-            DailyQuote.pct_chg,
-            avg_amt_sub.c.avg_amount_yi,
-            StockFeature.trend_r2,
-            StockFeature.ma_bullish,
-            StockFeature.annual_volatility,
-            StockFeature.total_return,
-        )
-        .outerjoin(
-            DailyBasicIndicator,
-            (DailyBasicIndicator.stock_id == Stock.id) & (DailyBasicIndicator.trade_date == as_of),
-        )
-        .outerjoin(
-            DailyQuote,
-            (DailyQuote.stock_id == Stock.id) & (DailyQuote.trade_date == as_of),
-        )
-        .outerjoin(avg_amt_sub, avg_amt_sub.c.stock_id == Stock.id)
-        .outerjoin(
-            StockFeature,
-            (StockFeature.stock_id == Stock.id)
-            & (StockFeature.window_days == 60)
-            & (StockFeature.asof_date == feat_date if feat_date is not None else False),
-        )
-        .where(
-            (Stock.list_status == "L") | (Stock.list_status.is_(None)),
-            (Stock.delist_date.is_(None)) | (Stock.delist_date > as_of),
-        )
-    )
-    core_rows = (await db.execute(core_stmt)).all()
-
-    # 3. Latest PIT ROE per stock (COALESCE(f_ann_date, ann_date) <= as_of)
-    ann_expr = func.coalesce(FinancialReportVersion.f_ann_date, FinancialReportVersion.ann_date)
-    roe_stmt = (
-        select(
-            FinancialMetric.stock_id,
-            FinancialMetric.value,
-            ann_expr.label("ann_date"),
-        )
-        .join(
-            FinancialReportVersion,
-            FinancialMetric.report_version_id == FinancialReportVersion.id,
-        )
-        .where(
-            FinancialMetric.metric_key == "roe",
-            FinancialMetric.value.is_not(None),
-            ann_expr.is_not(None),
-            ann_expr <= as_of,
-        )
-        .distinct(FinancialMetric.stock_id)
-        .order_by(
-            FinancialMetric.stock_id,
-            FinancialReportVersion.end_date.desc(),
-            ann_expr.desc(),
-            FinancialReportVersion.id.desc(),
-        )
-    )
-    roe_by_sid: dict[int, tuple[float, date]] = {
-        int(sid): (float(val), ann) for sid, val, ann in (await db.execute(roe_stmt)).all()
-    }
-
-    # 4. SW L1 industry, upcoming unlocks, and regulatory flags
-    sw_l1_by_sym = await _load_sw_l1_by_symbol(db)
-    unlock_ts_codes: set[str] = set()
-    unlock_days = payload.config.universe.exclude_unlock_days
-    if unlock_days > 0:
-        unlock_end = as_of + timedelta(days=unlock_days)
-        unlock_ts_codes = {
-            str(tc)
-            for tc in (
-                await db.execute(
-                    select(ShareFloat.ts_code)
-                    .where(ShareFloat.float_date > as_of, ShareFloat.float_date <= unlock_end)
-                    .distinct()
-                )
-            )
-            .scalars()
-            .all()
-        }
-    reg_symbols = await _load_regulatory_symbols(cache)
-
-    rows: list[StockSnapshotRow] = []
-    sid_by_symbol: dict[str, int] = {}
-    mv_entries: list[tuple[str | None, float]] = []
-
-    for r in core_rows:
-        sym = str(r.symbol)
-        exch = str(r.exchange)
-        ts_code = _to_ts_code(sym, exch)
-        sw_l1 = sw_l1_by_sym.get(sym)
-        close_val = (
-            float(r.q_close)
-            if r.q_close is not None
-            else (float(r.db_close) if r.db_close is not None else None)
-        )
-        roe_entry = roe_by_sid.get(int(r.id))
-        sid_by_symbol[sym] = int(r.id)
-        if r.total_mv is not None and float(r.total_mv) > 0:
-            mv_entries.append((sw_l1, float(r.total_mv)))
-
-        rows.append(
-            StockSnapshotRow(
-                symbol=sym,
-                ts_code=ts_code,
-                name=str(r.name),
-                exchange=exch,
-                list_date=r.list_date,
-                is_st=regulatory_anomaly.is_st_name(r.name),
-                sw_l1=sw_l1,
-                close=close_val,
-                change_pct=float(r.pct_chg) if r.pct_chg is not None else None,
-                pe_ttm=float(r.pe_ttm) if r.pe_ttm is not None else None,
-                pb=float(r.pb) if r.pb is not None else None,
-                dv_ratio=float(r.dv_ratio) if r.dv_ratio is not None else None,
-                avg_amount_yi=float(r.avg_amount_yi) if r.avg_amount_yi is not None else None,
-                roe=roe_entry[0] if roe_entry else None,
-                report_ann_date=roe_entry[1] if roe_entry else None,
-                trend_r2=float(r.trend_r2) if r.trend_r2 is not None else None,
-                ma_bullish=bool(r.ma_bullish) if r.ma_bullish is not None else None,
-                annual_volatility=(
-                    float(r.annual_volatility) if r.annual_volatility is not None else None
-                ),
-                total_return_60d=float(r.total_return) if r.total_return is not None else None,
-                has_upcoming_unlock=ts_code in unlock_ts_codes,
-                is_regulatory_anomaly=sym in reg_symbols,
-            )
-        )
-
-    # Benchmark L1 industry weights (top 300 by total_mv for 000300.SH, else whole universe)
+    mv_entries = bundle.mv_entries
     if payload.benchmark == "000300.SH" and len(mv_entries) > 300:
         mv_pool = sorted(mv_entries, key=lambda x: -x[1])[:300]
     else:
-        mv_pool = mv_entries
+        mv_pool = list(mv_entries)
     tot_mv = sum(mv for _, mv in mv_pool)
     bench_weights: dict[str, float] = {}
     if tot_mv > 0:
@@ -482,44 +682,18 @@ async def evaluate_strategy(
             key = ind or "未分类"
             bench_weights[key] = bench_weights.get(key, 0.0) + (mv / tot_mv) * 100.0
 
-    # 5. Fetch 60D closes ONLY for top ~30 candidate symbols for pairwise correlations
-    top_syms = engine.select_top_candidate_symbols(rows, payload.config, as_of=as_of, limit=30)
-    returns_60d: dict[str, list[float]] = {}
-    if top_syms:
-        top_sids = [sid_by_symbol[s] for s in top_syms if s in sid_by_symbol]
-        sym_by_sid = {sid_by_symbol[s]: s for s in top_syms if s in sid_by_symbol}
-        since_60d = as_of - timedelta(days=110)
-        q_stmt = (
-            select(
-                DailyQuote.stock_id,
-                DailyQuote.trade_date,
-                DailyQuote.close,
-                DailyQuote.adj_factor,
-            )
-            .where(
-                DailyQuote.stock_id.in_(top_sids),
-                DailyQuote.trade_date >= since_60d,
-                DailyQuote.trade_date <= as_of,
-            )
-            .order_by(DailyQuote.stock_id, DailyQuote.trade_date.asc())
-        )
-        closes_by_sym: dict[str, list[float]] = {}
-        for sid, _td, cl, af in (await db.execute(q_stmt)).all():
-            sym_val = sym_by_sid.get(int(sid))
-            if sym_val and cl is not None and float(cl) > 0:
-                adj_c = float(cl) * float(af or 1.0)
-                closes_by_sym.setdefault(sym_val, []).append(adj_c)
-        for sym, series in closes_by_sym.items():
-            tail = series[-61:]
-            if len(tail) >= 11:
-                returns_60d[sym] = [
-                    (tail[i] - tail[i - 1]) / tail[i - 1]
-                    for i in range(1, len(tail))
-                    if tail[i - 1] > 0
-                ]
+    top_syms = await asyncio.to_thread(
+        engine.select_top_candidate_symbols,
+        bundle.rows,
+        payload.config,
+        as_of=as_of,
+        limit=30,
+    )
+    returns_60d = await _load_returns_60d_cached(db, as_of, top_syms, bundle.sid_by_symbol)
 
-    out = engine.evaluate_snapshot(
-        rows,
+    out = await asyncio.to_thread(
+        engine.evaluate_snapshot,
+        bundle.rows,
         payload.config,
         as_of=as_of,
         regime_state=reg_state,
@@ -529,6 +703,7 @@ async def evaluate_strategy(
         regime_as_of=reg_as_of,
         returns_60d_by_symbol=returns_60d,
         benchmark_industry_weights=bench_weights,
+        held_symbols=held_symbols,
     )
     await cache.set(cache_key, out.model_dump(mode="json"), ttl=_EVAL_CACHE_TTL)
     return out
@@ -541,313 +716,357 @@ async def backtest_strategy(
     db: AsyncSession, cache: CacheClient, payload: StrategyBacktestIn
 ) -> StrategyBacktestOut:
     cache_key = (
-        f"strategy:bt:v1:{_config_hash(payload.config)}:{payload.benchmark}:"
+        f"strategy:bt:v2:{_config_hash(payload.config)}:{payload.benchmark}:"
         f"{payload.lookback_years}:{payload.oos_ratio}:{payload.rebalance_days}"
     )
     if (cached := await cache.get(cache_key)) is not None:
         return StrategyBacktestOut.model_validate(cached)
 
-    idx_rows = (
-        await db.execute(
-            select(IndexDaily.trade_date, IndexDaily.close)
-            .where(IndexDaily.ts_code == payload.benchmark)
-            .order_by(IndexDaily.trade_date.asc())
-        )
-    ).all()
-    if not idx_rows:
-        return engine.run_portfolio_backtest(
-            [],
-            {},
-            {},
-            {},
-            {},
-            payload.config,
-            benchmark=payload.benchmark,
-            oos_ratio=payload.oos_ratio,
-            rebalance_days=payload.rebalance_days,
-            pit_verified=True,
-        )
+    async with _BACKTEST_SEMAPHORE:
+        if (cached := await cache.get(cache_key)) is not None:
+            return StrategyBacktestOut.model_validate(cached)
 
-    end_date = idx_rows[-1].trade_date
-    start_date = end_date - timedelta(days=int(payload.lookback_years * 366))
-    window_idx = [(td, float(cl)) for td, cl in idx_rows if td >= start_date and float(cl) > 0]
-    trading_dates = [td for td, _ in window_idx]
-    benchmark_prices = dict(window_idx)
-
-    if len(trading_dates) < 20:
-        return engine.run_portfolio_backtest(
-            trading_dates,
-            {},
-            benchmark_prices,
-            {},
-            {},
-            payload.config,
-            benchmark=payload.benchmark,
-            oos_ratio=payload.oos_ratio,
-            rebalance_days=payload.rebalance_days,
-            pit_verified=True,
-        )
-
-    rebal_dates = [trading_dates[i] for i in range(0, len(trading_dates), payload.rebalance_days)]
-
-    # 1. Universe (including delisted stocks alive during window -> zero survivorship bias)
-    stocks = (
-        (
+        end_date = (
             await db.execute(
-                select(Stock).where(
-                    (Stock.delist_date.is_(None)) | (Stock.delist_date >= start_date)
+                select(func.max(IndexDaily.trade_date)).where(
+                    IndexDaily.ts_code == payload.benchmark
                 )
             )
-        )
-        .scalars()
-        .all()
-    )
-    stock_by_id = {s.id: s for s in stocks}
-    sid_by_sym = {s.symbol: s.id for s in stocks}
-
-    # 2. SCD2 SW industry periods (fallback to SwIndustryMember if SCD2 empty)
-    classes = (await db.execute(select(SwIndustryClass))).scalars().all()
-    l1_map = _build_l1_name_map(classes)
-    scd2_rows = (
-        await db.execute(
-            select(
-                SwIndustryMemberPeriod.symbol,
-                SwIndustryMemberPeriod.industry_code,
-                SwIndustryMemberPeriod.effective_from,
-                SwIndustryMemberPeriod.effective_to,
+        ).scalar_one_or_none()
+        if end_date is None:
+            return engine.run_portfolio_backtest(
+                [],
+                {},
+                {},
+                {},
+                {},
+                payload.config,
+                benchmark=payload.benchmark,
+                oos_ratio=payload.oos_ratio,
+                rebalance_days=payload.rebalance_days,
+                pit_verified=True,
             )
-        )
-    ).all()
-    scd2_by_sym: dict[str, list[tuple[date, date | None, str]]] = {}
-    for sym, code, ef, et in scd2_rows:
-        if code in l1_map:
-            scd2_by_sym.setdefault(str(sym), []).append((ef, et, l1_map[code]))
-    static_sw = {}
-    if not scd2_by_sym:
-        static_sw = await _load_sw_l1_by_symbol(db)
 
-    def _sw_on_date(sym: str, d: date) -> str | None:
-        periods = scd2_by_sym.get(sym)
-        if periods:
-            for ef, et, name in periods:
-                if ef <= d and (et is None or et > d):
-                    return name
-            return None
-        return static_sw.get(sym)
+        start_date = end_date - timedelta(days=int(payload.lookback_years * 366))
+        idx_rows = (
+            await db.execute(
+                select(IndexDaily.trade_date, IndexDaily.close)
+                .where(
+                    IndexDaily.ts_code == payload.benchmark,
+                    IndexDaily.trade_date >= start_date,
+                    IndexDaily.trade_date <= end_date,
+                )
+                .order_by(IndexDaily.trade_date.asc())
+            )
+        ).all()
+        window_idx = [(td, float(cl)) for td, cl in idx_rows if cl is not None and float(cl) > 0]
+        trading_dates = [td for td, _ in window_idx]
+        benchmark_prices = dict(window_idx)
 
-    # 3. Rebalance-date daily_basic_indicators, daily_quotes, stock_features
-    db_rows = (
-        await db.execute(
-            select(
-                DailyBasicIndicator.stock_id,
-                DailyBasicIndicator.trade_date,
-                DailyBasicIndicator.close,
-                DailyBasicIndicator.pe_ttm,
-                DailyBasicIndicator.pb,
-                DailyBasicIndicator.dv_ratio,
-            ).where(DailyBasicIndicator.trade_date.in_(rebal_dates))
-        )
-    ).all()
-    db_map: dict[
-        tuple[int, date], tuple[float | None, float | None, float | None, float | None]
-    ] = {
-        (int(sid), td): (
-            float(cl) if cl is not None else None,
-            float(pe) if pe is not None else None,
-            float(pb) if pb is not None else None,
-            float(dv) if dv is not None else None,
-        )
-        for sid, td, cl, pe, pb, dv in db_rows
-    }
+        if len(trading_dates) < 20:
+            return engine.run_portfolio_backtest(
+                trading_dates,
+                {},
+                benchmark_prices,
+                {},
+                {},
+                payload.config,
+                benchmark=payload.benchmark,
+                oos_ratio=payload.oos_ratio,
+                rebalance_days=payload.rebalance_days,
+                pit_verified=True,
+            )
 
-    q_rebal_rows = (
-        await db.execute(
-            select(
+        rebal_dates = [
+            trading_dates[i] for i in range(0, len(trading_dates), payload.rebalance_days)
+        ]
+
+        # 1. Universe (including delisted stocks alive during window -> zero survivorship bias)
+        stocks = (
+            (
+                await db.execute(
+                    select(Stock).where(
+                        (Stock.delist_date.is_(None)) | (Stock.delist_date >= start_date)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        stock_by_id = {s.id: s for s in stocks}
+        sid_by_sym = {s.symbol: s.id for s in stocks}
+
+        # 2. SCD2 SW industry periods (fallback to SwIndustryMember if SCD2 empty)
+        classes = (await db.execute(select(SwIndustryClass))).scalars().all()
+        l1_map = _build_l1_name_map(classes)
+        scd2_rows = (
+            await db.execute(
+                select(
+                    SwIndustryMemberPeriod.symbol,
+                    SwIndustryMemberPeriod.industry_code,
+                    SwIndustryMemberPeriod.effective_from,
+                    SwIndustryMemberPeriod.effective_to,
+                )
+            )
+        ).all()
+        scd2_by_sym: dict[str, list[tuple[date, date | None, str]]] = {}
+        for sym, code, ef, et in scd2_rows:
+            if code in l1_map:
+                scd2_by_sym.setdefault(str(sym), []).append((ef, et, l1_map[code]))
+        static_sw = {}
+        if not scd2_by_sym:
+            static_sw = await _load_sw_l1_by_symbol(db)
+
+        def _sw_on_date(sym: str, d: date) -> str | None:
+            periods = scd2_by_sym.get(sym)
+            if periods:
+                for ef, et, name in periods:
+                    if ef <= d and (et is None or et > d):
+                        return name
+                return None
+            return static_sw.get(sym)
+
+        # 3. Rebalance-date daily_basic_indicators, daily_quotes, stock_features
+        db_rows = (
+            await db.execute(
+                select(
+                    DailyBasicIndicator.stock_id,
+                    DailyBasicIndicator.trade_date,
+                    DailyBasicIndicator.close,
+                    DailyBasicIndicator.pe_ttm,
+                    DailyBasicIndicator.pb,
+                    DailyBasicIndicator.dv_ratio,
+                ).where(DailyBasicIndicator.trade_date.in_(rebal_dates))
+            )
+        ).all()
+        db_map: dict[
+            tuple[int, date], tuple[float | None, float | None, float | None, float | None]
+        ] = {
+            (int(sid), td): (
+                float(cl) if cl is not None else None,
+                float(pe) if pe is not None else None,
+                float(pb) if pb is not None else None,
+                float(dv) if dv is not None else None,
+            )
+            for sid, td, cl, pe, pb, dv in db_rows
+        }
+
+        q_rebal_rows = (
+            await db.execute(
+                select(
+                    DailyQuote.stock_id,
+                    DailyQuote.trade_date,
+                    DailyQuote.close,
+                    DailyQuote.pct_chg,
+                    DailyQuote.amount,
+                ).where(DailyQuote.trade_date.in_(rebal_dates))
+            )
+        ).all()
+        q_rebal_map: dict[tuple[int, date], tuple[float, float | None, float | None]] = {
+            (int(sid), td): (
+                float(cl),
+                float(pct) if pct is not None else None,
+                float(amt) / 100000.0 if amt is not None else None,
+            )
+            for sid, td, cl, pct, amt in q_rebal_rows
+        }
+
+        feat_rows = (
+            await db.execute(
+                select(
+                    StockFeature.stock_id,
+                    StockFeature.asof_date,
+                    StockFeature.trend_r2,
+                    StockFeature.ma_bullish,
+                    StockFeature.annual_volatility,
+                    StockFeature.total_return,
+                ).where(
+                    StockFeature.window_days == 60,
+                    StockFeature.asof_date.in_(rebal_dates),
+                )
+            )
+        ).all()
+        feat_map: dict[
+            tuple[int, date], tuple[float | None, bool | None, float | None, float | None]
+        ] = {
+            (int(sid), ad): (
+                float(r2) if r2 is not None else None,
+                bool(ma) if ma is not None else None,
+                float(vol) if vol is not None else None,
+                float(tr) if tr is not None else None,
+            )
+            for sid, ad, r2, ma, vol, tr in feat_rows
+        }
+
+        # 4. Bounded PIT financial ROE + OCF/NetProfit series (trimmed to lookback window)
+        ann_expr = func.coalesce(FinancialReportVersion.f_ann_date, FinancialReportVersion.ann_date)
+        fin_rows = (
+            await db.execute(
+                select(
+                    FinancialMetric.stock_id,
+                    FinancialMetric.metric_key,
+                    ann_expr.label("ann_date"),
+                    FinancialReportVersion.end_date,
+                    FinancialMetric.value,
+                )
+                .join(
+                    FinancialReportVersion,
+                    FinancialMetric.report_version_id == FinancialReportVersion.id,
+                )
+                .where(
+                    FinancialMetric.metric_key.in_(("roe", "ocf_to_net_profit")),
+                    FinancialMetric.value.is_not(None),
+                    ann_expr.is_not(None),
+                    ann_expr <= end_date,
+                    FinancialReportVersion.end_date >= start_date - timedelta(days=450),
+                )
+                .order_by(
+                    FinancialMetric.stock_id,
+                    ann_expr.asc(),
+                    FinancialReportVersion.end_date.asc(),
+                )
+            )
+        ).all()
+        pit_verified = len(fin_rows) > 0
+        roe_dates_by_sid: dict[int, list[date]] = {}
+        roe_vals_by_sid: dict[int, list[tuple[float, date]]] = {}
+        ocf_dates_by_sid: dict[int, list[date]] = {}
+        ocf_vals_by_sid: dict[int, list[float]] = {}
+        for sid, mkey, ann, _ed, val in fin_rows:
+            s_id = int(sid)
+            if mkey == "roe":
+                roe_dates_by_sid.setdefault(s_id, []).append(ann)
+                roe_vals_by_sid.setdefault(s_id, []).append((float(val), ann))
+            elif mkey == "ocf_to_net_profit":
+                ocf_dates_by_sid.setdefault(s_id, []).append(ann)
+                ocf_vals_by_sid.setdefault(s_id, []).append(float(val))
+
+        pledge_by_sid, non_std_audit_sids = (
+            await _load_dossier_red_flags(db, end_date)
+            if payload.config.universe.exclude_company_red_flags
+            else ({}, set())
+        )
+
+        def _pit_roe(sid: int, d: date) -> tuple[float | None, date | None]:
+            ds = roe_dates_by_sid.get(sid)
+            if not ds:
+                return None, None
+            idx = bisect.bisect_right(ds, d) - 1
+            if idx < 0:
+                return None, None
+            return roe_vals_by_sid[sid][idx]
+
+        def _pit_ocf(sid: int, d: date) -> float | None:
+            ds = ocf_dates_by_sid.get(sid)
+            if not ds:
+                return None
+            idx = bisect.bisect_right(ds, d) - 1
+            return ocf_vals_by_sid[sid][idx] if idx >= 0 else None
+
+        def _build_candidates_and_pool() -> tuple[dict[date, list[StockSnapshotRow]], set[int]]:
+            relaxed_cfg = payload.config.model_copy(
+                update={
+                    "factors": payload.config.factors.model_copy(
+                        update={
+                            "min_roe": (
+                                max(-50.0, payload.config.factors.min_roe - 4.0)
+                                if payload.config.factors.min_roe is not None
+                                else None
+                            ),
+                            "max_pe_ttm": (
+                                min(300.0, payload.config.factors.max_pe_ttm + 6.0)
+                                if payload.config.factors.max_pe_ttm is not None
+                                else None
+                            ),
+                        }
+                    )
+                }
+            )
+            cands: dict[date, list[StockSnapshotRow]] = {}
+            q_sids: set[int] = set()
+            for rd in rebal_dates:
+                day_rows: list[StockSnapshotRow] = []
+                for sid, s in stock_by_id.items():
+                    if s.list_date is not None and s.list_date > rd:
+                        continue
+                    if s.delist_date is not None and s.delist_date <= rd:
+                        continue
+                    db_entry = db_map.get((sid, rd))
+                    q_entry = q_rebal_map.get((sid, rd))
+                    if db_entry is None and q_entry is None:
+                        continue
+                    feat_entry = feat_map.get((sid, rd))
+                    roe_val, ann_dt = _pit_roe(sid, rd)
+                    cl_val = q_entry[0] if q_entry else (db_entry[0] if db_entry else None)
+                    day_rows.append(
+                        StockSnapshotRow(
+                            symbol=s.symbol,
+                            ts_code=_to_ts_code(s.symbol, s.exchange),
+                            name=s.name,
+                            exchange=s.exchange,
+                            list_date=s.list_date,
+                            is_st=regulatory_anomaly.is_st_name(s.name),
+                            sw_l1=_sw_on_date(s.symbol, rd),
+                            close=cl_val,
+                            change_pct=q_entry[1] if q_entry else None,
+                            pe_ttm=db_entry[1] if db_entry else None,
+                            pb=db_entry[2] if db_entry else None,
+                            dv_ratio=db_entry[3] if db_entry else None,
+                            avg_amount_yi=q_entry[2] if q_entry else None,
+                            roe=roe_val,
+                            report_ann_date=ann_dt,
+                            trend_r2=feat_entry[0] if feat_entry else None,
+                            ma_bullish=feat_entry[1] if feat_entry else None,
+                            annual_volatility=feat_entry[2] if feat_entry else None,
+                            total_return_60d=feat_entry[3] if feat_entry else None,
+                            has_upcoming_unlock=False,
+                            is_regulatory_anomaly=False,
+                            ocf_to_net_profit=_pit_ocf(sid, rd),
+                            pledge_ratio_pct=pledge_by_sid.get(sid),
+                            has_non_std_audit=sid in non_std_audit_sids,
+                        )
+                    )
+                cands[rd] = day_rows
+                for q_sym in engine.select_top_candidate_symbols(
+                    day_rows, relaxed_cfg, as_of=rd, limit=60
+                ):
+                    if (q_sid := sid_by_sym.get(q_sym)) is not None:
+                        q_sids.add(q_sid)
+            return cands, q_sids
+
+        candidates_by_date, qualified_sids = await asyncio.to_thread(_build_candidates_and_pool)
+
+        # 5. Fetch daily adjusted closes ONLY for the candidate pool that ever qualified
+        price_by_symbol: dict[str, dict[date, float]] = {}
+        if qualified_sids:
+            px_stmt = select(
                 DailyQuote.stock_id,
                 DailyQuote.trade_date,
                 DailyQuote.close,
-                DailyQuote.pct_chg,
-                DailyQuote.amount,
-            ).where(DailyQuote.trade_date.in_(rebal_dates))
-        )
-    ).all()
-    q_rebal_map: dict[tuple[int, date], tuple[float, float | None, float | None]] = {
-        (int(sid), td): (
-            float(cl),
-            float(pct) if pct is not None else None,
-            float(amt) / 100000.0 if amt is not None else None,
-        )
-        for sid, td, cl, pct, amt in q_rebal_rows
-    }
-
-    feat_rows = (
-        await db.execute(
-            select(
-                StockFeature.stock_id,
-                StockFeature.asof_date,
-                StockFeature.trend_r2,
-                StockFeature.ma_bullish,
-                StockFeature.annual_volatility,
-                StockFeature.total_return,
+                DailyQuote.adj_factor,
             ).where(
-                StockFeature.window_days == 60,
-                StockFeature.asof_date.in_(rebal_dates),
+                DailyQuote.stock_id.in_(list(qualified_sids)),
+                DailyQuote.trade_date >= start_date,
+                DailyQuote.trade_date <= end_date,
             )
+            for sid, td, cl, af in (await db.execute(px_stmt)).all():
+                s_obj = stock_by_id.get(int(sid))
+                if s_obj and cl is not None and float(cl) > 0:
+                    price_by_symbol.setdefault(s_obj.symbol, {})[td] = float(cl) * float(af or 1.0)
+
+        regime_by_date = _read_regime_series_map()
+        out = await asyncio.to_thread(
+            engine.run_portfolio_backtest,
+            trading_dates,
+            price_by_symbol,
+            benchmark_prices,
+            regime_by_date,
+            candidates_by_date,
+            payload.config,
+            benchmark=payload.benchmark,
+            oos_ratio=payload.oos_ratio,
+            rebalance_days=payload.rebalance_days,
+            pit_verified=pit_verified,
         )
-    ).all()
-    feat_map: dict[
-        tuple[int, date], tuple[float | None, bool | None, float | None, float | None]
-    ] = {
-        (int(sid), ad): (
-            float(r2) if r2 is not None else None,
-            bool(ma) if ma is not None else None,
-            float(vol) if vol is not None else None,
-            float(tr) if tr is not None else None,
-        )
-        for sid, ad, r2, ma, vol, tr in feat_rows
-    }
-
-    # 4. PIT financial ROE series up to end_date (bisect lookup per rebalance date)
-    ann_expr = func.coalesce(FinancialReportVersion.f_ann_date, FinancialReportVersion.ann_date)
-    fin_rows = (
-        await db.execute(
-            select(
-                FinancialMetric.stock_id,
-                ann_expr.label("ann_date"),
-                FinancialReportVersion.end_date,
-                FinancialMetric.value,
-            )
-            .join(
-                FinancialReportVersion,
-                FinancialMetric.report_version_id == FinancialReportVersion.id,
-            )
-            .where(
-                FinancialMetric.metric_key == "roe",
-                FinancialMetric.value.is_not(None),
-                ann_expr.is_not(None),
-                ann_expr <= end_date,
-            )
-            .order_by(
-                FinancialMetric.stock_id,
-                ann_expr.asc(),
-                FinancialReportVersion.end_date.asc(),
-            )
-        )
-    ).all()
-    pit_verified = len(fin_rows) > 0
-    roe_dates_by_sid: dict[int, list[date]] = {}
-    roe_vals_by_sid: dict[int, list[tuple[float, date]]] = {}
-    for sid, ann, _ed, val in fin_rows:
-        s_id = int(sid)
-        roe_dates_by_sid.setdefault(s_id, []).append(ann)
-        roe_vals_by_sid.setdefault(s_id, []).append((float(val), ann))
-
-    def _pit_roe(sid: int, d: date) -> tuple[float | None, date | None]:
-        ds = roe_dates_by_sid.get(sid)
-        if not ds:
-            return None, None
-        idx = bisect.bisect_right(ds, d) - 1
-        if idx < 0:
-            return None, None
-        val, ann = roe_vals_by_sid[sid][idx]
-        return val, ann
-
-    # Relaxed config to ensure all plateau candidates also get daily closes fetched
-    relaxed_cfg = payload.config.model_copy(
-        update={
-            "factors": payload.config.factors.model_copy(
-                update={
-                    "min_roe": (
-                        max(-50.0, payload.config.factors.min_roe - 4.0)
-                        if payload.config.factors.min_roe is not None
-                        else None
-                    ),
-                    "max_pe_ttm": (
-                        min(300.0, payload.config.factors.max_pe_ttm + 6.0)
-                        if payload.config.factors.max_pe_ttm is not None
-                        else None
-                    ),
-                }
-            )
-        }
-    )
-
-    candidates_by_date: dict[date, list[StockSnapshotRow]] = {}
-    qualified_sids: set[int] = set()
-
-    for rd in rebal_dates:
-        day_rows: list[StockSnapshotRow] = []
-        for sid, s in stock_by_id.items():
-            if s.list_date is not None and s.list_date > rd:
-                continue
-            if s.delist_date is not None and s.delist_date <= rd:
-                continue
-            db_entry = db_map.get((sid, rd))
-            q_entry = q_rebal_map.get((sid, rd))
-            if db_entry is None and q_entry is None:
-                continue
-            feat_entry = feat_map.get((sid, rd))
-            roe_val, ann_dt = _pit_roe(sid, rd)
-            cl_val = q_entry[0] if q_entry else (db_entry[0] if db_entry else None)
-            snap = StockSnapshotRow(
-                symbol=s.symbol,
-                ts_code=_to_ts_code(s.symbol, s.exchange),
-                name=s.name,
-                exchange=s.exchange,
-                list_date=s.list_date,
-                is_st=regulatory_anomaly.is_st_name(s.name),
-                sw_l1=_sw_on_date(s.symbol, rd),
-                close=cl_val,
-                change_pct=q_entry[1] if q_entry else None,
-                pe_ttm=db_entry[1] if db_entry else None,
-                pb=db_entry[2] if db_entry else None,
-                dv_ratio=db_entry[3] if db_entry else None,
-                avg_amount_yi=q_entry[2] if q_entry else None,
-                roe=roe_val,
-                report_ann_date=ann_dt,
-                trend_r2=feat_entry[0] if feat_entry else None,
-                ma_bullish=feat_entry[1] if feat_entry else None,
-                annual_volatility=feat_entry[2] if feat_entry else None,
-                total_return_60d=feat_entry[3] if feat_entry else None,
-                has_upcoming_unlock=False,
-                is_regulatory_anomaly=False,
-            )
-            day_rows.append(snap)
-        candidates_by_date[rd] = day_rows
-        for q_sym in engine.select_top_candidate_symbols(day_rows, relaxed_cfg, as_of=rd, limit=60):
-            if (q_sid := sid_by_sym.get(q_sym)) is not None:
-                qualified_sids.add(q_sid)
-
-    # 5. Fetch daily adjusted closes ONLY for the candidate pool that ever qualified
-    price_by_symbol: dict[str, dict[date, float]] = {}
-    if qualified_sids:
-        px_stmt = select(
-            DailyQuote.stock_id,
-            DailyQuote.trade_date,
-            DailyQuote.close,
-            DailyQuote.adj_factor,
-        ).where(
-            DailyQuote.stock_id.in_(list(qualified_sids)),
-            DailyQuote.trade_date >= start_date,
-            DailyQuote.trade_date <= end_date,
-        )
-        for sid, td, cl, af in (await db.execute(px_stmt)).all():
-            s_obj = stock_by_id.get(int(sid))
-            if s_obj and cl is not None and float(cl) > 0:
-                price_by_symbol.setdefault(s_obj.symbol, {})[td] = float(cl) * float(af or 1.0)
-
-    regime_by_date = _read_regime_series_map()
-    out = engine.run_portfolio_backtest(
-        trading_dates,
-        price_by_symbol,
-        benchmark_prices,
-        regime_by_date,
-        candidates_by_date,
-        payload.config,
-        benchmark=payload.benchmark,
-        oos_ratio=payload.oos_ratio,
-        rebalance_days=payload.rebalance_days,
-        pit_verified=pit_verified,
-    )
-    await cache.set(cache_key, out.model_dump(mode="json"), ttl=_BACKTEST_CACHE_TTL)
-    return out
+        await cache.set(cache_key, out.model_dump(mode="json"), ttl=_BACKTEST_CACHE_TTL)
+        return out

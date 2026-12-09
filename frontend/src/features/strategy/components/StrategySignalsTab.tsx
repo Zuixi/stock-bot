@@ -135,7 +135,11 @@ export function StrategySignalsTab({
           ))}
         </div>
 
-        <span className="strategy-section-hint">点击任意信号行查看四维评分与失效条件</span>
+        <span className="strategy-section-hint">
+          {(evaluateData?.watchlist_compared_count ?? 0) > 0
+            ? `已对照自选 ${evaluateData?.watchlist_compared_count} 只 · 预警 ${evaluateData?.exit_warning_count ?? 0} 条 · 点击行查看证据链`
+            : "点击任意信号行查看四维评分与失效条件"}
+        </span>
       </div>
 
       {/* Airy signal table */}

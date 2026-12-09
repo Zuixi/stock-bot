@@ -9,6 +9,7 @@ export interface UniverseRules {
   exclude_new_days: number;
   exclude_unlock_days: number;
   exclude_regulatory: boolean;
+  exclude_company_red_flags?: boolean;
   exclude_bse: boolean;
   min_avg_amount_yi: number;
   sw_l1_allow: string[];
@@ -17,6 +18,7 @@ export interface UniverseRules {
 export interface FactorRules {
   max_pe_ttm: number | null;
   min_roe: number | null;
+  min_ocf_to_net_profit?: number | null;
   max_pb: number | null;
   min_dv_ratio: number | null;
   min_trend_r2: number | null;
@@ -103,6 +105,7 @@ export interface StrategyHoldingSignal {
   pe_ttm: number | null;
   pb: number | null;
   roe: number | null;
+  ocf_to_net_profit?: number | null;
   dv_ratio: number | null;
   trend_r2: number | null;
   annual_volatility: number | null;
@@ -151,6 +154,8 @@ export interface StrategyEvaluateResponse {
   portfolio_vol_est_pct: number | null;
   concentration_hhi: number | null;
   cash_buffer_pct: number;
+  watchlist_compared_count?: number;
+  exit_warning_count?: number;
 }
 
 export interface StrategyBacktestPayload {
@@ -233,7 +238,7 @@ export const deleteStrategy = (id: string): Promise<{ deleted: boolean; id: stri
 
 export const evaluateStrategy = (
   config: StrategyConfig,
-  opts?: { strategy_id?: string; benchmark?: string }
+  opts?: { strategy_id?: string; benchmark?: string; compare_watchlist?: boolean }
 ): Promise<StrategyEvaluateResponse> =>
   apiPost<StrategyEvaluateResponse>(
     "/api/v1/strategies/evaluate",

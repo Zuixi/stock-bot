@@ -19,6 +19,7 @@ class UniverseRules(BaseModel):
     exclude_new_days: int = Field(default=180, ge=0, le=1000)
     exclude_unlock_days: int = Field(default=30, ge=0, le=180)
     exclude_regulatory: bool = True
+    exclude_company_red_flags: bool = True
     exclude_bse: bool = False
     min_avg_amount_yi: float = Field(default=0.8, ge=0.0, le=50.0)
     sw_l1_allow: list[str] = Field(default_factory=list)
@@ -27,6 +28,7 @@ class UniverseRules(BaseModel):
 class FactorRules(BaseModel):
     max_pe_ttm: float | None = Field(default=30.0, ge=1.0, le=300.0)
     min_roe: float | None = Field(default=14.0, ge=-50.0, le=100.0)
+    min_ocf_to_net_profit: float | None = Field(default=None, ge=-5.0, le=10.0)
     max_pb: float | None = Field(default=None, ge=0.2, le=50.0)
     min_dv_ratio: float | None = Field(default=None, ge=0.0, le=20.0)
     min_trend_r2: float | None = Field(default=0.35, ge=0.0, le=1.0)
@@ -88,6 +90,8 @@ class StrategyEvaluateIn(BaseModel):
     config: StrategyConfig = Field(default_factory=StrategyConfig)
     strategy_id: str | None = None
     benchmark: str = Field(default="000300.SH", min_length=1, max_length=16)
+    compare_watchlist: bool = True
+    held_symbols: list[str] | None = None
 
 
 class FunnelStageOut(BaseModel):
@@ -119,6 +123,7 @@ class StrategyHoldingSignalOut(BaseModel):
     pe_ttm: float | None = None
     pb: float | None = None
     roe: float | None = None
+    ocf_to_net_profit: float | None = None
     dv_ratio: float | None = None
     trend_r2: float | None = None
     annual_volatility: float | None = None
@@ -167,6 +172,8 @@ class StrategyEvaluateOut(BaseModel):
     portfolio_vol_est_pct: float | None = None
     concentration_hhi: float | None = None
     cash_buffer_pct: float
+    watchlist_compared_count: int = 0
+    exit_warning_count: int = 0
 
 
 class StrategyBacktestIn(BaseModel):

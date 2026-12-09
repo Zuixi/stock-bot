@@ -60,9 +60,10 @@ async def delete_strategy(strategy_id: str, db: DbDep, user: CurrentUserDep) -> 
 
 @router.post("/evaluate", response_model=StrategyEvaluateOut)
 async def evaluate_strategy(
-    payload: StrategyEvaluateIn, db: DbDep, cache: CacheDep, _user: OptionalUserDep
+    payload: StrategyEvaluateIn, db: DbDep, cache: CacheDep, user: OptionalUserDep
 ) -> StrategyEvaluateOut:
-    return await svc.evaluate_strategy(db, cache, payload)
+    uid = user.user_id if user.is_authenticated and user.user_id else None
+    return await svc.evaluate_strategy(db, cache, payload, user_id=uid)
 
 
 @router.post("/backtest", response_model=StrategyBacktestOut)

@@ -51,6 +51,7 @@ STRATEGY_TEMPLATES: list[StrategyItemOut] = [
             factors=FactorRules(
                 max_pe_ttm=30.0,
                 min_roe=14.0,
+                min_ocf_to_net_profit=0.8,
                 min_trend_r2=0.35,
                 weight_quality=0.35,
                 weight_value=0.30,
@@ -183,6 +184,9 @@ class StockSnapshotRow:
     total_return_60d: float | None
     has_upcoming_unlock: bool
     is_regulatory_anomaly: bool
+    ocf_to_net_profit: float | None = None
+    pledge_ratio_pct: float | None = None
+    has_non_std_audit: bool = False
 
 
 @dataclass(frozen=True)
@@ -210,6 +214,10 @@ def _passes_exclusions(row: StockSnapshotRow, u: UniverseRules, as_of: date | No
         return False
     if u.exclude_regulatory and row.is_regulatory_anomaly:
         return False
+    if u.exclude_company_red_flags and (
+        row.has_non_std_audit or (row.pledge_ratio_pct is not None and row.pledge_ratio_pct >= 30.0)
+    ):
+        return False
     if u.exclude_unlock_days > 0 and row.has_upcoming_unlock:
         return False
     if u.exclude_new_days > 0 and as_of is not None and row.list_date is not None:
@@ -232,6 +240,9 @@ def _passes_factors(row: StockSnapshotRow, f: FactorRules) -> bool:
             return False
     if f.min_roe is not None:
         if row.roe is None or row.roe < f.min_roe:
+            return False
+    if f.min_ocf_to_net_profit is not None:
+        if row.ocf_to_net_profit is None or row.ocf_to_net_profit < f.min_ocf_to_net_profit:
             return False
     if f.max_pb is not None:
         if row.pb is None or row.pb <= 0 or row.pb > f.max_pb:
@@ -270,7 +281,11 @@ def _rank_percentiles(values: Sequence[float | None]) -> list[float]:
 
 
 def _anchor_quality(row: StockSnapshotRow) -> float:
-    return _clamp(row.roe * 3.5) if row.roe is not None else 40.0
+    roe_part = _clamp(row.roe * 3.5) if row.roe is not None else 40.0
+    if row.ocf_to_net_profit is None:
+        return roe_part
+    ocf_part = _clamp(row.ocf_to_net_profit * 65.0)
+    return _clamp(0.75 * roe_part + 0.25 * ocf_part)
 
 
 def _anchor_value(row: StockSnapshotRow) -> float:
@@ -566,7 +581,15 @@ def _build_reason_and_basis(
 
     if r.roe is not None:
         ann_txt = r.report_ann_date.isoformat() if r.report_ann_date else "未知公告日"
-        basis.append(f"质量因子：ROE {r.roe:.2f}%（财报公告日 {ann_txt} ≤ {as_of_str}，严格 PIT）")
+        ocf_txt = f"，净现比 {r.ocf_to_net_profit:.2f}x" if r.ocf_to_net_profit is not None else ""
+        basis.append(
+            f"质量因子：ROE {r.roe:.2f}%{ocf_txt}（财报公告日 {ann_txt} ≤ {as_of_str}，严格 PIT）"
+        )
+    if config.universe.exclude_company_red_flags:
+        pledge_txt = (
+            f"质押率 {r.pledge_ratio_pct:.1f}%" if r.pledge_ratio_pct is not None else "无高质押"
+        )
+        basis.append(f"公司排雷：通过（{pledge_txt}，审计无非标红线）")
 
     tr_txt = f"60D R² {r.trend_r2:.2f}" if r.trend_r2 is not None else "趋势指标 --"
     ma_txt = "，均线多头" if r.ma_bullish else ""
@@ -603,6 +626,8 @@ def _build_funnel(
         fac_hints.append(f"PE≤{f.max_pe_ttm:g}")
     if f.min_roe is not None:
         fac_hints.append(f"ROE≥{f.min_roe:g}%")
+    if f.min_ocf_to_net_profit is not None:
+        fac_hints.append(f"净现比≥{f.min_ocf_to_net_profit:g}")
     if f.min_trend_r2 is not None:
         fac_hints.append(f"R²≥{f.min_trend_r2:g}")
     fac_hint = " · ".join(fac_hints) if fac_hints else "多因子综合门槛"
@@ -646,6 +671,49 @@ def _build_funnel(
     ]
 
 
+def _diagnose_breaches(
+    row: StockSnapshotRow, config: StrategyConfig, as_of: date | None
+) -> list[str]:
+    u, f = config.universe, config.factors
+    reasons: list[str] = []
+    if u.exclude_st and row.is_st:
+        reasons.append("触发 ST/*ST 退市警示")
+    if u.exclude_regulatory and row.is_regulatory_anomaly:
+        reasons.append("命中交易所监管异动")
+    if u.exclude_company_red_flags:
+        if row.has_non_std_audit:
+            reasons.append("触及非标审计红线")
+        if row.pledge_ratio_pct is not None and row.pledge_ratio_pct >= 30.0:
+            reasons.append(f"股权质押率 {row.pledge_ratio_pct:.1f}% ≥ 30% 红线")
+    if u.exclude_unlock_days > 0 and row.has_upcoming_unlock:
+        reasons.append(f"{u.exclude_unlock_days}日内存在解禁风险")
+    if u.min_avg_amount_yi > 0 and (
+        row.avg_amount_yi is None or row.avg_amount_yi < u.min_avg_amount_yi
+    ):
+        reasons.append(f"20D日均成交低于 {u.min_avg_amount_yi:.1f} 亿")
+    if f.min_roe is not None and (row.roe is None or row.roe < f.min_roe):
+        roe_s = f"{row.roe:.1f}%" if row.roe is not None else "缺失"
+        reasons.append(f"ROE({roe_s}) 低于下限 {f.min_roe:g}%")
+    if f.max_pe_ttm is not None and (
+        row.pe_ttm is None or row.pe_ttm <= 0 or row.pe_ttm > f.max_pe_ttm
+    ):
+        pe_s = f"{row.pe_ttm:.1f}" if row.pe_ttm is not None else "缺失/亏损"
+        reasons.append(f"PE(TTM)({pe_s}) 超出上限 {f.max_pe_ttm:g}")
+    if f.min_ocf_to_net_profit is not None and (
+        row.ocf_to_net_profit is None or row.ocf_to_net_profit < f.min_ocf_to_net_profit
+    ):
+        ocf_s = f"{row.ocf_to_net_profit:.2f}x" if row.ocf_to_net_profit is not None else "缺失"
+        reasons.append(f"净现比({ocf_s}) 低于下限 {f.min_ocf_to_net_profit:g}")
+    if f.require_ma_bullish and row.ma_bullish is not True:
+        reasons.append("均线多头趋势已破坏")
+    if f.min_trend_r2 is not None and (row.trend_r2 is None or row.trend_r2 < f.min_trend_r2):
+        reasons.append(f"趋势稳定度 R² 低于 {f.min_trend_r2:g}")
+    if u.exclude_new_days > 0 and as_of is not None and row.list_date is not None:
+        if (as_of - row.list_date).days < u.exclude_new_days:
+            reasons.append("次新股未满上市天数门槛")
+    return reasons
+
+
 def evaluate_snapshot(
     rows: Sequence[StockSnapshotRow],
     config: StrategyConfig,
@@ -658,6 +726,7 @@ def evaluate_snapshot(
     regime_as_of: str | None,
     returns_60d_by_symbol: Mapping[str, Sequence[float]],
     benchmark_industry_weights: Mapping[str, float],
+    held_symbols: Sequence[str] | None = None,
 ) -> StrategyEvaluateOut:
     """Evaluate strategy rules purely on a cross-sectional snapshot."""
     max_pos = _regime_max_pos(config, regime_state)
@@ -701,18 +770,26 @@ def evaluate_snapshot(
         allocated_pct = round(sum(weight_pcts), 2)
     cash_buffer_pct = round(max(0.0, 100.0 - allocated_pct), 2)
 
-    signals: list[StrategyHoldingSignalOut] = []
+    held_set = {s.strip() for s in (held_symbols or ()) if s and s.strip()}
+    active_signals: list[StrategyHoldingSignalOut] = []
     for c, w_pct in zip(picked, weight_pcts):
         r = c.row
         reason, invalidation, basis = _build_reason_and_basis(c, config, as_of)
-        signals.append(
+        if held_set:
+            if r.symbol in held_set:
+                act: SignalAction = "add" if c.confidence == "A" else "hold"
+            else:
+                act = "buy"
+        else:
+            act = _signal_action(c.confidence, regime_state)
+        active_signals.append(
             StrategyHoldingSignalOut(
                 symbol=r.symbol,
                 ts_code=r.ts_code,
                 name=r.name,
                 exchange=r.exchange,
                 sw_l1=r.sw_l1,
-                action=_signal_action(c.confidence, regime_state),
+                action=act,
                 confidence=c.confidence,
                 target_weight_pct=w_pct,
                 score=c.score,
@@ -721,6 +798,7 @@ def evaluate_snapshot(
                 pe_ttm=r.pe_ttm,
                 pb=r.pb,
                 roe=r.roe,
+                ocf_to_net_profit=r.ocf_to_net_profit,
                 dv_ratio=r.dv_ratio,
                 trend_r2=r.trend_r2,
                 annual_volatility=r.annual_volatility,
@@ -736,7 +814,77 @@ def evaluate_snapshot(
             )
         )
 
-    # Industry exposure vs benchmark
+    # Stateful diff against user's held/watchlist symbols -> real trim / exit warnings
+    exit_signals: list[StrategyHoldingSignalOut] = []
+    watchlist_compared = 0
+    if held_set:
+        row_by_sym = {r.symbol: r for r in rows}
+        picked_syms = {s.symbol for s in active_signals}
+        scored_by_sym = {c.row.symbol: c for c in scored}
+        for sym in sorted(held_set):
+            row = row_by_sym.get(sym)
+            if row is None:
+                continue
+            watchlist_compared += 1
+            if sym in picked_syms:
+                continue
+            breaches = _diagnose_breaches(row, config, as_of)
+            sc = scored_by_sym.get(sym)
+            q_s = sc.quality if sc else round(_anchor_quality(row), 1)
+            v_s = sc.value if sc else round(_anchor_value(row), 1)
+            t_s = sc.trend if sc else round(_anchor_trend(row), 1)
+            l_s = sc.liquidity if sc else round(_anchor_liquidity(row), 1)
+            comp_s = sc.score if sc else round(0.35 * q_s + 0.30 * v_s + 0.20 * t_s + 0.15 * l_s, 2)
+            if breaches:
+                act_out: SignalAction = "exit"
+                reason_out = f"持仓触发证伪/排雷：{'；'.join(breaches[:2])}"
+                inv_out = "已触及退出红线，建议按纪律清仓并在决策日志记录归因"
+                basis_out = [f"触发项：{b}" for b in breaches]
+            else:
+                act_out = "trim"
+                reason_out = (
+                    f"综合评分 {comp_s:.1f} 滑出前 {config.regime.max_holdings} 目标席位，"
+                    "建议减仓兑现"
+                )
+                inv_out = "仍符合基本面底线但相对性价比转弱，建议分批减仓"
+                basis_out = [
+                    f"通过硬排雷与因子底线，但当前截面排名落出 Top {config.regime.max_holdings}",
+                    f"当前估值 PE(TTM) {row.pe_ttm:.1f}" if row.pe_ttm else "当前 PE(TTM) --",
+                ]
+            exit_signals.append(
+                StrategyHoldingSignalOut(
+                    symbol=row.symbol,
+                    ts_code=row.ts_code,
+                    name=row.name,
+                    exchange=row.exchange,
+                    sw_l1=row.sw_l1,
+                    action=act_out,
+                    confidence="C" if act_out == "exit" else "B",
+                    target_weight_pct=0.0,
+                    score=comp_s,
+                    close=row.close,
+                    change_pct=row.change_pct,
+                    pe_ttm=row.pe_ttm,
+                    pb=row.pb,
+                    roe=row.roe,
+                    ocf_to_net_profit=row.ocf_to_net_profit,
+                    dv_ratio=row.dv_ratio,
+                    trend_r2=row.trend_r2,
+                    annual_volatility=row.annual_volatility,
+                    reason=reason_out,
+                    invalidation=inv_out,
+                    dimensions=[
+                        DimensionScoreOut(key="quality", label="盈利质量", score=q_s),
+                        DimensionScoreOut(key="value", label="估值安全", score=v_s),
+                        DimensionScoreOut(key="trend", label="趋势动量", score=t_s),
+                        DimensionScoreOut(key="liquidity", label="流动性", score=l_s),
+                    ],
+                    basis=basis_out,
+                )
+            )
+    signals = active_signals
+
+    # Industry exposure vs benchmark (active target holdings only)
     bench_norm = _normalize_benchmark_weights(benchmark_industry_weights)
     ind_agg: dict[str, tuple[float, int]] = {}
     for sig in signals:
@@ -838,12 +986,14 @@ def evaluate_snapshot(
             config,
             max_pos_pct,
         ),
-        signals=signals,
+        signals=active_signals + exit_signals,
         industry_exposure=industry_exposure,
         correlation_pairs=corr_items,
         portfolio_vol_est_pct=port_vol_pct,
         concentration_hhi=hhi,
         cash_buffer_pct=cash_buffer_pct,
+        watchlist_compared_count=watchlist_compared,
+        exit_warning_count=len(exit_signals),
     )
 
 
@@ -858,6 +1008,7 @@ def _simulate_nav_series(
     config: StrategyConfig,
     *,
     rebalance_days: int,
+    pre_filtered: bool = False,
 ) -> tuple[list[float], float]:
     """Fast pure portfolio simulation returning daily NAVs and total one-way turnover."""
     nav = 1.0
@@ -866,6 +1017,7 @@ def _simulate_nav_series(
     entry_price: dict[str, float] = {}
     stop_thresh = -config.regime.stop_loss_pct / 100.0
     total_turnover = 0.0
+    factors = config.factors
 
     for i, d in enumerate(dates):
         prev_d = dates[i - 1] if i > 0 else None
@@ -891,20 +1043,41 @@ def _simulate_nav_series(
 
         if i % rebalance_days == 0 and d in candidates_by_date:
             raw_cands = candidates_by_date[d]
-            tradable: list[StockSnapshotRow] = []
-            for c in raw_cands:
-                # Skip new entries hitting extreme limit-up/down moves
-                if c.symbol not in holdings and prev_d is not None:
-                    pmap = price_by_symbol.get(c.symbol)
-                    if pmap:
-                        cp, pp = pmap.get(d), pmap.get(prev_d)
-                        if cp is not None and pp is not None and pp > 0:
-                            move = (cp - pp) / pp
-                            if abs(move) >= _LIMIT_MOVE_THRESHOLD:
+            if pre_filtered:
+                after_fac = [c for c in raw_cands if _passes_factors(c, factors)]
+                if prev_d is not None and after_fac:
+                    filtered_tradable: list[StockSnapshotRow] = []
+                    for c in after_fac:
+                        if c.symbol not in holdings:
+                            pmap = price_by_symbol.get(c.symbol)
+                            if pmap:
+                                cp, pp = pmap.get(d), pmap.get(prev_d)
+                                if (
+                                    cp is not None
+                                    and pp is not None
+                                    and pp > 0
+                                    and abs((cp - pp) / pp) >= _LIMIT_MOVE_THRESHOLD
+                                ):
+                                    continue
+                        filtered_tradable.append(c)
+                    after_fac = filtered_tradable
+            else:
+                tradable: list[StockSnapshotRow] = []
+                for c in raw_cands:
+                    if c.symbol not in holdings and prev_d is not None:
+                        pmap = price_by_symbol.get(c.symbol)
+                        if pmap:
+                            cp, pp = pmap.get(d), pmap.get(prev_d)
+                            if (
+                                cp is not None
+                                and pp is not None
+                                and pp > 0
+                                and abs((cp - pp) / pp) >= _LIMIT_MOVE_THRESHOLD
+                            ):
                                 continue
-                tradable.append(c)
+                    tradable.append(c)
+                _, _, after_fac = _filter_funnel(tradable, config, d)
 
-            _, _, after_fac = _filter_funnel(tradable, config, d)
             scored = _score_candidates(after_fac, config)
             picked, weights, _ = _allocate_weights(scored, config, regime_by_date.get(d, "中性"))
             target = {c.row.symbol: w for c, w in zip(picked, weights)}
@@ -1123,13 +1296,21 @@ def run_portfolio_backtest(
     oos_count = sample_count - split_idx
     insufficient = sample_count < 30
 
+    # Pre-filter invariant universe + liquidity ONCE per rebalance date (reused across 9 runs)
+    u_rules = config.universe
+    pre_filtered_by_date: dict[date, list[StockSnapshotRow]] = {
+        d: [r for r in rows if _passes_exclusions(r, u_rules, d) and _passes_liquidity(r, u_rules)]
+        for d, rows in candidates_by_date.items()
+    }
+
     strat_navs, total_turnover = _simulate_nav_series(
         valid_dates,
         price_by_symbol,
         regime_by_date,
-        candidates_by_date,
+        pre_filtered_by_date,
         config,
         rebalance_days=rebalance_days,
+        pre_filtered=True,
     )
     b0 = benchmark_prices[valid_dates[0]]
     bench_navs = [benchmark_prices[d] / b0 for d in valid_dates]
@@ -1201,9 +1382,10 @@ def run_portfolio_backtest(
                     valid_dates,
                     price_by_symbol,
                     regime_by_date,
-                    candidates_by_date,
+                    pre_filtered_by_date,
                     cell_cfg,
                     rebalance_days=rebalance_days,
+                    pre_filtered=True,
                 )
                 _, cell_sharpe, _, _ = _compute_slice_metrics(c_navs[split_idx:])
             plateau.append(

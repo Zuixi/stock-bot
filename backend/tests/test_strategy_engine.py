@@ -31,6 +31,9 @@ def _row(
     total_return_60d: float | None = 0.12,
     has_upcoming_unlock: bool = False,
     is_regulatory_anomaly: bool = False,
+    ocf_to_net_profit: float | None = 1.0,
+    pledge_ratio_pct: float | None = None,
+    has_non_std_audit: bool = False,
 ) -> StockSnapshotRow:
     suffix = (
         ".SH"
@@ -59,6 +62,9 @@ def _row(
         total_return_60d=total_return_60d,
         has_upcoming_unlock=has_upcoming_unlock,
         is_regulatory_anomaly=is_regulatory_anomaly,
+        ocf_to_net_profit=ocf_to_net_profit,
+        pledge_ratio_pct=pledge_ratio_pct,
+        has_non_std_audit=has_non_std_audit,
     )
 
 
@@ -388,3 +394,124 @@ def test_backtest_short_history_honesty() -> None:
     audit_map = {a.key: a for a in bt.audit}
     assert audit_map["sample_size"].passed is False
     assert audit_map["pit_alignment"].passed is False
+
+
+def test_company_red_flags_ocf_gate_and_stateful_watchlist_diff() -> None:
+    as_of = date(2026, 10, 20)
+    cfg = StrategyConfig(
+        universe=UniverseRules(exclude_company_red_flags=True, min_avg_amount_yi=0.5),
+        factors=FactorRules(max_pe_ttm=30.0, min_roe=14.0, min_ocf_to_net_profit=0.8),
+        regime=RegimeOverlayRules(max_holdings=3, max_single_weight=0.35, max_industry_weight=0.6),
+    )
+    rows = [
+        _row(
+            "600001", name="优质一", sw_l1="食品饮料", roe=24.0, pe_ttm=14.0, ocf_to_net_profit=1.25
+        ),
+        _row(
+            "600002", name="优质二", sw_l1="家用电器", roe=21.0, pe_ttm=15.0, ocf_to_net_profit=1.10
+        ),
+        _row("600003", name="优质三", sw_l1="电子", roe=19.0, pe_ttm=16.0, ocf_to_net_profit=0.95),
+        _row(
+            "600004",
+            name="排名靠后",
+            sw_l1="医药生物",
+            roe=14.5,
+            pe_ttm=28.0,
+            ocf_to_net_profit=0.85,
+        ),
+        _row(
+            "600005",
+            name="高质押雷",
+            sw_l1="化工",
+            roe=22.0,
+            pe_ttm=12.0,
+            ocf_to_net_profit=1.2,
+            pledge_ratio_pct=36.5,
+        ),
+        _row(
+            "600006",
+            name="非标审计雷",
+            sw_l1="有色金属",
+            roe=22.0,
+            pe_ttm=12.0,
+            ocf_to_net_profit=1.2,
+            has_non_std_audit=True,
+        ),
+        _row(
+            "600007",
+            name="现金流差",
+            sw_l1="计算机",
+            roe=18.0,
+            pe_ttm=15.0,
+            ocf_to_net_profit=0.35,
+        ),
+    ]
+    out = eng.evaluate_snapshot(
+        rows,
+        cfg,
+        as_of=as_of,
+        regime_state="修复",
+        regime_available=True,
+        regime_duration_days=5,
+        sentiment_pct=45.0,
+        regime_as_of="2026-10-20",
+        returns_60d_by_symbol={},
+        benchmark_industry_weights={},
+        held_symbols=["600001", "600004", "600005", "600007"],
+    )
+    by_sym = {s.symbol: s for s in out.signals}
+    assert out.watchlist_compared_count == 4
+    assert out.exit_warning_count == 3
+    # Active target holdings: 600001 (held -> add/hold), 600002 & 600003 (not held -> buy)
+    assert by_sym["600001"].action in ("add", "hold")
+    assert by_sym["600002"].action == "buy"
+    assert by_sym["600003"].action == "buy"
+    # Watchlist diff warnings: 600004 fell out of top-3 -> trim; 600005 & 600007 breached -> exit
+    assert by_sym["600004"].action == "trim"
+    assert by_sym["600004"].target_weight_pct == 0.0
+    assert by_sym["600005"].action == "exit"
+    assert "质押" in by_sym["600005"].reason
+    assert by_sym["600007"].action == "exit"
+    assert "净现比" in by_sym["600007"].reason
+    # Non-held red-flag 600006 excluded completely
+    assert "600006" not in by_sym
+    # Industry exposure only counts active target holdings (3 stocks), not 0%-weight exits
+    assert sum(e.count for e in out.industry_exposure) == 3
+
+
+def test_full_market_5000_stocks_evaluate_performance() -> None:
+    import time
+
+    as_of = date(2026, 10, 20)
+    industries = ("食品饮料", "家用电器", "电子", "医药生物", "有色金属", "基础化工", "电力设备")
+    rows = [
+        _row(
+            f"{600000 + i}",
+            name=f"标的{i}",
+            sw_l1=industries[i % len(industries)],
+            pe_ttm=8.0 + (i % 55),
+            roe=5.0 + (i % 25),
+            ocf_to_net_profit=0.4 + (i % 12) * 0.1,
+            avg_amount_yi=0.3 + (i % 20) * 0.2,
+            trend_r2=0.1 + (i % 9) * 0.08,
+        )
+        for i in range(5000)
+    ]
+    cfg = eng.STRATEGY_TEMPLATES[0].config
+    t0 = time.perf_counter()
+    out = eng.evaluate_snapshot(
+        rows,
+        cfg,
+        as_of=as_of,
+        regime_state="修复",
+        regime_available=True,
+        regime_duration_days=4,
+        sentiment_pct=42.0,
+        regime_as_of="2026-10-20",
+        returns_60d_by_symbol={},
+        benchmark_industry_weights={},
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert out.data_available is True
+    assert len(out.signals) == cfg.regime.max_holdings
+    assert elapsed_ms < 250.0, f"5000-stock pure evaluate took {elapsed_ms:.1f}ms (too slow)"
