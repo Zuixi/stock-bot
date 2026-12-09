@@ -1,6 +1,8 @@
 """Traefik forward-auth sidecar: session cookie -> Principal Assertion + CSRF."""
 
 import asyncio
+import base64
+import json
 import time
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -27,21 +29,64 @@ class PasswordChangeRequiredError(Exception):
         self.code = code
 
 
-class AssertionCache:
-    """In-memory TTL cache with single-flight locking."""
+def _extract_jwt_bounds(token: str) -> tuple[float | None, float | None]:
+    """Read unverified wall-clock iat/exp from a JWT so cache detects clock jumps."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None, None
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded))
+        if not isinstance(claims, dict):
+            return None, None
+        raw_iat, raw_exp = claims.get("iat"), claims.get("exp")
+        iat = float(raw_iat) if isinstance(raw_iat, (int, float)) else None
+        exp = float(raw_exp) if isinstance(raw_exp, (int, float)) else None
+        return iat, exp
+    except Exception:
+        return None, None
 
-    def __init__(self, ttl_seconds: int) -> None:
+
+class AssertionCache:
+    """In-memory TTL cache with single-flight locking and wall-clock jump protection."""
+
+    def __init__(
+        self,
+        ttl_seconds: int,
+        *,
+        exp_margin_seconds: float = 5.0,
+        iat_margin_seconds: float = 2.0,
+    ) -> None:
         self.ttl_seconds = ttl_seconds
-        self._entries: dict[str, tuple[str, float]] = {}
+        self.exp_margin_seconds = exp_margin_seconds
+        self.iat_margin_seconds = iat_margin_seconds
+        self._entries: dict[str, tuple[str, float, float | None, float | None]] = {}
         self._lock = asyncio.Lock()
+
+    def _is_valid(self, entry: tuple[str, float, float | None, float | None]) -> bool:
+        _, mono_exp, jwt_iat, jwt_exp = entry
+        if mono_exp <= time.monotonic():
+            return False
+        now_wall = time.time()
+        if jwt_exp is not None and now_wall >= jwt_exp - self.exp_margin_seconds:
+            return False
+        if jwt_iat is not None and now_wall < jwt_iat - self.iat_margin_seconds:
+            return False
+        return True
 
     async def get_or_fetch(self, session_id: str, fetch: Callable[[], Awaitable[str]]) -> str:
         async with self._lock:
             entry = self._entries.get(session_id)
-            if entry is not None and entry[1] > time.monotonic():
+            if entry is not None and self._is_valid(entry):
                 return entry[0]
             token = await fetch()
-            self._entries[session_id] = (token, time.monotonic() + self.ttl_seconds)
+            jwt_iat, jwt_exp = _extract_jwt_bounds(token)
+            self._entries[session_id] = (
+                token,
+                time.monotonic() + self.ttl_seconds,
+                jwt_iat,
+                jwt_exp,
+            )
             return token
 
 

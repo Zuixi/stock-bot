@@ -25,7 +25,8 @@ _OHLCV = "open high low close pre_close volume amount".split()
 
 
 def _require_industry(key: str) -> IndustryConfig:
-    if (cfg := get_industry(key)) is None:
+    cfg = get_industry(key)
+    if cfg is None or not cfg.is_industry:
         raise UnknownIndustryError(f"Industry '{key}' is not configured in registry")
     return cfg
 

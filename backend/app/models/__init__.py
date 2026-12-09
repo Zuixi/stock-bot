@@ -7,9 +7,9 @@ import importlib
 from app.core.database import Base
 
 _MODULES = (
-    "cluster concept content daily_basic data_quality feature financial index_daily "
-    "industry_research journal limit_down market_data quote research_backtest securities "
-    "sse_index_snapshot stock sw_industry task watchlist"
+    "cluster company_dossier concept content daily_basic data_quality feature financial "
+    "index_daily industry_research journal limit_down market_data quote research_backtest "
+    "securities sse_index_snapshot stock sw_industry task watchlist"
 ).split()
 __all__: list[str] = []
 for _m in _MODULES:

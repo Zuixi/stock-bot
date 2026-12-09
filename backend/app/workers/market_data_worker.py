@@ -78,6 +78,23 @@ async def _run(job: str, p: dict[str, Any]) -> dict[str, Any]:
         "sentiment_daily": lambda db: lus.persist_snapshot(db, None),
         "concept_members": cs.ingest_concept_members,
     }
+    # Backfill manages its own per-stock short DB sessions (zero idle-in-transaction connection)
+    if job == "company_dossier_backfill":
+        from app.services.company_dossier_ingest import backfill_company_dossiers
+
+        raw_batch = p.get("batch_size") or p.get("limit")
+        batch_size = int(str(raw_batch)) if raw_batch not in (None, "") else 40
+        bf_result = await backfill_company_dossiers(
+            async_session_factory,
+            batch_size=batch_size,
+            only_unsynced=bool(p.get("only_unsynced", True)),
+            ttl_days=int(p.get("ttl_days", 7) or 7),
+            concurrency=int(p.get("concurrency", 3) or 3),
+            delay_sec=float(p.get("delay_sec", 0.05) or 0.05),
+            chain_next=bool(p.get("chain_next", True)),
+        )
+        return {"status": "completed", "type": job, **bf_result}
+
     shortfall: tuple[str, list[str]] | None = None
     async with async_session_factory() as db:
         if job in simple:
@@ -111,6 +128,10 @@ async def _run(job: str, p: dict[str, Any]) -> dict[str, Any]:
                 alert_job_id="market_metrics_refresh",
             )
             result = {"converge": conv}
+        elif job == "company_dossier_incremental":
+            from app.services.company_dossier_ingest import ingest_company_dossier_incremental
+
+            result = await ingest_company_dossier_incremental(db, days=days(14))
         elif job == "reconcile":
             from app.core.redis import CacheClient, get_redis_pool
             from app.services import reconciliation_service

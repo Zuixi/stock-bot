@@ -38,7 +38,8 @@ async def list_job_failures(
 ) -> list[dict[str, Any]]:
     """按时间倒序返回 7 天内最近失败的 job（Redis 不可用返回空列表）。"""
     try:
-        items = await read_redis_json_hash(client, JOB_FAILURES_KEY)
+        r = client if client is not None else await get_redis_pool()
+        items = await read_redis_json_hash(r, JOB_FAILURES_KEY)
     except Exception:  # noqa: BLE001
         logger.warning("job failure list unavailable", exc_info=True)
         return []

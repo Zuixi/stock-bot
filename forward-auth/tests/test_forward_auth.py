@@ -306,3 +306,69 @@ async def test_upstream_500_still_fails_closed_503(
         resp = await ac.get("/verify", headers={"Cookie": f"stockbot_session={VALID_SESSION}"})
     assert resp.status_code == 503
     assert resp.json()["code"] == "UPSTREAM_UNAVAILABLE"
+
+
+def _make_fake_jwt(iat: int, exp: int, tag: str) -> str:
+    import base64
+
+    hdr = base64.urlsafe_b64encode(b'{"alg":"RS256","typ":"JWT"}').decode().rstrip("=")
+    payload = (
+        base64.urlsafe_b64encode(json.dumps({"iat": iat, "exp": exp, "jti": tag}).encode())
+        .decode()
+        .rstrip("=")
+    )
+    return f"{hdr}.{payload}.sig"
+
+
+async def test_assertion_cache_invalidates_on_wall_clock_jumps(
+    monkeypatch: pytest.MonkeyPatch, calls: list[httpx.Request]
+) -> None:
+    """Wall-clock forward (past exp) or backward (before iat) jumps must invalidate cache."""
+    import app.main as fa_main
+
+    fake_wall = [1_800_000_000.0]
+    fake_mono = [100.0]
+    issued = [0]
+
+    def _clock_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/internal/principal/assertion":
+            issued[0] += 1
+            now = int(fake_wall[0])
+            tok = _make_fake_jwt(now, now + 60, f"tok-{issued[0]}")
+            return httpx.Response(200, json={"assertion_token": tok, "expires_in": 60})
+        return httpx.Response(404, json={})
+
+    monkeypatch.setattr(fa_main.time, "time", lambda: fake_wall[0])
+    monkeypatch.setattr(fa_main.time, "monotonic", lambda: fake_mono[0])
+
+    app = _build_app(monkeypatch, calls, handler=_clock_handler)
+    transport = ASGITransport(app=app)
+    hdrs = {"Cookie": f"stockbot_session={VALID_SESSION}"}
+
+    async with AsyncClient(transport=transport, base_url="http://gateway") as ac:
+        r1 = await ac.get("/verify", headers=hdrs)
+        assert r1.status_code == 200
+        tok1 = r1.headers["x-principal-assertion"]
+
+        # Normal 2s advance: cache hit (still tok1, no extra auth call)
+        fake_wall[0] += 2.0
+        fake_mono[0] += 2.0
+        r2 = await ac.get("/verify", headers=hdrs)
+        assert r2.headers["x-principal-assertion"] == tok1
+        assert len(assertion_calls(calls)) == 1
+
+        # Wall clock jumps BACKWARD 20s (before iat - 2s) while monotonic only +1s -> must re-mint!
+        fake_wall[0] -= 20.0
+        fake_mono[0] += 1.0
+        r3 = await ac.get("/verify", headers=hdrs)
+        tok3 = r3.headers["x-principal-assertion"]
+        assert tok3 != tok1
+        assert len(assertion_calls(calls)) == 2
+
+        # Wall clock jumps FORWARD 70s (past exp - 5s) while monotonic only +1s -> must re-mint!
+        fake_wall[0] += 70.0
+        fake_mono[0] += 1.0
+        r4 = await ac.get("/verify", headers=hdrs)
+        tok4 = r4.headers["x-principal-assertion"]
+        assert tok4 != tok3
+        assert len(assertion_calls(calls)) == 3

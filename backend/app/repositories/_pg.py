@@ -127,6 +127,10 @@ async def pg_upsert(
     ucols = update_cols.split() if isinstance(update_cols, str) else update_cols
     total = 0
     for batch in chunk_rows(rows, chunk_size) if chunk_size else [list(rows)]:
+        # Normalize heterogeneous dict keys in multi-row INSERT to avoid SQLAlchemy 2.0 CompileError
+        all_keys = list(dict.fromkeys(k for r in batch for k in r))
+        if any(len(r) != len(all_keys) for r in batch):
+            batch = [{k: r.get(k) for k in all_keys} for r in batch]
         ins = pg_insert(model)
         stmt = ins.values(batch)
         if ucols is not None or extra_set is not None:

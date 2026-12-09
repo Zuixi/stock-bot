@@ -1,0 +1,338 @@
+/* Company analysis & institutional research workstation styles */
+
+.company-rf-banner {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 16px;
+  background: var(--bg-panel);
+  margin-bottom: 12px;
+}
+
+.company-rf-banner--high {
+  border-left: 4px solid var(--up);
+}
+
+.company-rf-banner--safe {
+  border-left: 4px solid var(--down);
+}
+
+.company-rf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.company-rf-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.company-rf-item--high {
+  border-left: 3px solid var(--up);
+}
+
+.company-rf-item--medium {
+  border-left: 3px solid #d97706;
+}
+
+.company-rf-item--pass {
+  border-left: 3px solid var(--down);
+}
+
+.company-ind-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px dashed var(--accent);
+  background: var(--bg-panel);
+  margin-bottom: 12px;
+}
+
+.company-ind-kpi {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  min-width: 120px;
+}
+
+.company-bullet-track {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  margin: 4px 0;
+}
+
+.company-bullet-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.company-bullet-med {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--text-primary);
+  border-radius: 1px;
+}
+
+.company-dim-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.company-dim-tile {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--bg-elevated);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.company-dim-tile:hover {
+  border-color: var(--accent);
+}
+
+.company-ff-row {
+  display: grid;
+  grid-template-columns: 128px 1fr 96px;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+
+.company-ff-track {
+  position: relative;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+}
+
+.company-ff-bar {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 4px;
+  opacity: 0.85;
+}
+
+.company-ff-cur {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  background: var(--up);
+  z-index: 2;
+}
+
+.company-matrix {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 4px;
+  font-size: 12px;
+}
+
+.company-matrix th {
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 4px 6px;
+  text-align: center;
+}
+
+.company-matrix td {
+  padding: 8px 6px;
+  border-radius: 6px;
+  text-align: center;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.company-matrix td.company-matrix--base {
+  outline: 2px solid var(--accent);
+}
+
+/* ── Breadcrumb bar & unified 2-tier Hero Terminal Card ── */
+.company-breadcrumb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  min-height: 22px;
+}
+
+.company-breadcrumb-chain {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.company-hero-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+
+.company-hero-tags {
+  padding: 6px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+/* ── Tier 2: Dual-caliber KPI Deck (Financial PB-ROE vs Corporate EV) ── */
+.company-ev-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.company-kpi-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 14px;
+  min-width: 0;
+  border-right: 1px solid var(--border);
+  transition: background-color 0.14s ease;
+}
+
+.company-kpi-cell:last-child {
+  border-right: none;
+}
+
+.company-kpi-cell--interactive {
+  cursor: pointer;
+}
+
+.company-kpi-cell--interactive:hover {
+  background: var(--hover);
+}
+
+.company-kpi-cell--danger {
+  box-shadow: inset 3px 0 0 var(--up);
+}
+
+.company-kpi-cell--warn {
+  box-shadow: inset 3px 0 0 #d97706;
+}
+
+.company-kpi-cell--safe {
+  box-shadow: inset 3px 0 0 var(--down);
+}
+
+.company-kpi-cell__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.company-kpi-cell__tip {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.company-kpi-cell__value {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.company-kpi-cell__sub {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1199px) {
+  .company-ev-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .company-kpi-cell {
+    border-bottom: 1px solid var(--border);
+  }
+  .company-kpi-cell:nth-child(3n) {
+    border-right: none;
+  }
+  .company-kpi-cell:nth-last-child(-n + 3) {
+    border-bottom: none;
+  }
+}
+
+@media (max-width: 639px) {
+  .company-breadcrumb-chain {
+    display: none;
+  }
+  .company-ev-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .company-kpi-cell:nth-child(3n) {
+    border-right: 1px solid var(--border);
+  }
+  .company-kpi-cell:nth-child(2n) {
+    border-right: none;
+  }
+  .company-kpi-cell:nth-last-child(-n + 3) {
+    border-bottom: 1px solid var(--border);
+  }
+  .company-kpi-cell:nth-last-child(-n + 2) {
+    border-bottom: none;
+  }
+}
+
+.company-dd-tabs .ant-tabs-nav {
+  min-width: 156px;
+}
+
+.company-dd-tabs .ant-tabs-tab {
+  justify-content: flex-start;
+  padding-left: 10px !important;
+  padding-right: 12px !important;
+}
+
+.company-screener-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 768px) {
+  .company-ff-row {
+    grid-template-columns: 96px 1fr 78px;
+  }
+}

@@ -23,7 +23,8 @@ const queryClient = new QueryClient({
 
 function RouteErrorBoundary({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  return <ErrorBoundary key={routePatternKey(pathname)}>{children}</ErrorBoundary>;
+  // 用 resetKey 而非 React key：路由切换时重置已捕获异常，但绝不卸载重建 AppRouter / MainLayout 壳体
+  return <ErrorBoundary resetKey={routePatternKey(pathname)}>{children}</ErrorBoundary>;
 }
 
 function RootProviders() {

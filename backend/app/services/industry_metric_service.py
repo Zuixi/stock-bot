@@ -125,9 +125,16 @@ def _stamp_caliber(cfg: IndustryConfig, rows: list[dict[str, Any]]) -> list[dict
     return rows
 
 
+def _require_scope(scope_key: str) -> IndustryConfig:
+    if (cfg := reg.get_industry(scope_key)) is None:
+        raise UnknownIndustryError(f"Scope '{scope_key}' is not configured in registry")
+    return cfg
+
+
 def _require_industry(industry_key: str) -> IndustryConfig:
-    if (cfg := reg.get_industry(industry_key)) is None:
-        raise UnknownIndustryError(f"Industry '{industry_key}' is not configured in registry")
+    cfg = _require_scope(industry_key)
+    if not cfg.is_industry:
+        raise UnknownIndustryError(f"Scope '{industry_key}' is not a productized industry")
     return cfg
 
 
@@ -495,7 +502,7 @@ async def _build_metric_latest(
 async def get_latest_metrics(
     db: AsyncSession, industry_key: str, group: str | None = None
 ) -> list[sc.MetricLatestOut]:
-    cfg = _require_industry(industry_key)
+    cfg = _require_scope(industry_key)
     grouped = await repo.latest_rows_by_metric(db, [industry_key])
     ms = cfg.metrics if group is None else [m for m in cfg.metrics if m.group == group]
     return [await _build_metric_latest(db, cfg, m, grouped, group is None) for m in ms]
@@ -509,7 +516,7 @@ async def get_metric_history(
     freq: str | None = None,
     source: str | None = None,
 ) -> sc.MetricHistoryOut:
-    m = _require_metric(_require_industry(industry_key), metric_key)
+    m = _require_metric(_require_scope(industry_key), metric_key)
     use_f = freq or m.freq
     rows = await _hist(db, industry_key, metric_key, limit, use_f, source)
     d = _pick(m, "name unit tier")
@@ -557,7 +564,7 @@ async def get_series(
 ) -> sc.MetricSeriesOut:
     if (parsed := parse_series_range(range_key)) is None:
         raise ValueError(f"Invalid series range: {range_key!r}")
-    m, p_from = _require_metric(_require_industry(scope_key), metric_key), parsed.period_from()
+    m, p_from = _require_metric(_require_scope(scope_key), metric_key), parsed.period_from()
     fetched = await repo.get_metric_window(
         db, scope_key, m.key, period_from=p_from, limit=parsed.limit, freq=m.freq, as_of=as_of
     )
