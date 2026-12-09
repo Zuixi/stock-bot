@@ -228,6 +228,7 @@ async def _load_red_flags(
     meta: dict[str, tuple[int, str, str | None, str | None]],
     as_of: date | None,
     rules: ra.RiskRules,
+    quotes_by_sym: dict[str, tuple[ra.QuoteBar, ...]] | None = None,
 ) -> tuple[dict[str, list[ra.RedFlagItem]], list[str]]:
     return await red_flag_service.load_stock_red_flags(
         db,
@@ -236,6 +237,7 @@ async def _load_red_flags(
         as_of,
         enable_unlock=rules.enable_unlock_alert,
         enable_regulatory=rules.enable_regulatory_alert,
+        quotes_by_sym=quotes_by_sym,
     )
 
 

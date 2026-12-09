@@ -24,8 +24,8 @@ from app.services.risk.market_loader import (
     _to_uuid,
 )
 
-RISK_CACHE_TTL = 120
-SYSTEMIC_CACHE_TTL = 90
+RISK_CACHE_TTL = 300
+SYSTEMIC_CACHE_TTL = 180
 _VER_TTL = 86400 * 7
 
 

@@ -61,11 +61,12 @@ export function RiskOverviewView({ dashboard }: RiskOverviewViewProps) {
             (pt ? `<br/>净值指数：<b style="font-family:var(--font-num)">${fmtFixed(pt.nav_index, 4)}</b>` : "");
         },
       },
-      grid: { left: 48, right: 24, top: 20, bottom: 28 },
+      grid: { left: 12, right: 16, top: 28, bottom: 16, containLabel: true },
       xAxis: {
         type: "category",
         data: dates,
         boundaryGap: false,
+        axisLabel: { hideOverlap: true },
       },
       yAxis: {
         type: "value",

@@ -65,7 +65,30 @@ export const EChart = memo(function EChart({
     () => (silent ? { ...themed, animation: false, tooltip: { show: false } } : themed),
     [themed, silent],
   );
-  const style = useMemo(() => ({ height, width: "100%" }), [height]);
+  const wrapperStyle = useMemo(
+    () => ({
+      height,
+      width: "100%",
+      minWidth: 0,
+      maxWidth: "100%",
+      overflow: "hidden" as const,
+      position: "relative" as const,
+    }),
+    [height],
+  );
+  const chartStyle = useMemo(() => ({ height, width: "100%" }), [height]);
+
+  const syncSize = useCallback(() => {
+    const el = wrapperRef.current;
+    const inst = instanceRef.current as
+      | { resize?: (opts?: { width?: number; height?: number }) => void; isDisposed?: () => boolean }
+      | null;
+    if (!el || !inst?.resize || inst.isDisposed?.()) return;
+    const w = Math.floor(el.clientWidth);
+    if (w > 0) {
+      inst.resize({ width: w, height });
+    }
+  }, [height]);
 
   useEffect(() => {
     const el = wrapperRef.current;
@@ -75,7 +98,7 @@ export const EChart = memo(function EChart({
       if (rafId != null) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
-        instanceRef.current?.resize?.();
+        syncSize();
       });
     });
     observer.observe(el);
@@ -84,7 +107,7 @@ export const EChart = memo(function EChart({
       if (rafId != null) window.cancelAnimationFrame(rafId);
       instanceRef.current = null;
     };
-  }, []);
+  }, [syncSize]);
 
   const handleChartReady = useCallback(
     (instance: unknown) => {
@@ -93,13 +116,16 @@ export const EChart = memo(function EChart({
         (instance as { group?: string }).group = group;
         echarts.connect(group);
       }
+      // Ensure canvas snaps to exact container width even if ResizeObserver fired pre-ready.
+      syncSize();
+      window.requestAnimationFrame(syncSize);
       onChartReady?.(instance);
     },
-    [group, onChartReady],
+    [group, onChartReady, syncSize],
   );
 
   return (
-    <div ref={wrapperRef} style={style}>
+    <div ref={wrapperRef} style={wrapperStyle}>
       <ReactEChartsCore
         echarts={echarts}
         option={finalOption}
@@ -108,7 +134,7 @@ export const EChart = memo(function EChart({
         lazyUpdate
         onEvents={onEvents}
         onChartReady={handleChartReady}
-        style={style}
+        style={chartStyle}
         opts={CANVAS_OPTS}
       />
     </div>

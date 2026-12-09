@@ -76,7 +76,9 @@ async def _resolve_positions_and_analytics(
         symbols = [p.symbol for p in pf.positions]
         meta, quotes_by_sym, bench = await _load_stock_meta_and_quotes(db, symbols, window_days)
         as_of_cand = bench[-1].trade_date if bench else None
-        flags_by_sym, rf_notes = await _load_red_flags(db, cache, meta, as_of_cand, rules)
+        flags_by_sym, rf_notes = await _load_red_flags(
+            db, cache, meta, as_of_cand, rules, quotes_by_sym=quotes_by_sym
+        )
         notes.extend(rf_notes)
         for p in pf.positions:
             m = meta.get(p.symbol)
@@ -103,7 +105,9 @@ async def _resolve_positions_and_analytics(
                 db, wl_symbols, window_days
             )
             as_of_cand = bench[-1].trade_date if bench else None
-            flags_by_sym, rf_notes = await _load_red_flags(db, cache, meta, as_of_cand, rules)
+            flags_by_sym, rf_notes = await _load_red_flags(
+                db, cache, meta, as_of_cand, rules, quotes_by_sym=quotes_by_sym
+            )
             notes.extend(rf_notes)
             budget = 1_000_000.0
             per_stock = budget / len(wl_symbols)

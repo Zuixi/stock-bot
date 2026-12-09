@@ -1,3 +1,8 @@
+## 2026-12-09 - fix(risk,charts): 修复 EChart 折线图越界溢出，并将 `/risk` 首屏冷加载由 2.3s 优化至百毫秒级
+
+- **图表越界根治（全站生效）**：[EChart.tsx](../frontend/src/shared/ui/EChart.tsx) 包装容器补 `minWidth:0; maxWidth:100%; overflow:hidden`，并在 `ResizeObserver` 与 `onChartReady` 帧内显式按 `el.clientWidth` 调用 `resize({ width, height })`；[risk.css](../frontend/src/features/risk/risk.css) 卡片补 `overflow:hidden`；[RiskOverviewView.tsx](../frontend/src/features/risk/components/RiskOverviewView.tsx) 与 [CorrelationHeatmapCard.tsx](../frontend/src/features/risk/components/CorrelationHeatmapCard.tsx) 开启 `grid.containLabel=true` 与 `hideOverlap`，彻底消除画布溢出相邻栏位与坐标标签截断。
+- **首屏加载 50× 加速**：[red_flag_service.py](../backend/app/services/red_flag_service.py) 将监管异动穿透由全市场 5,000 股雷达扫描（实测单次 2,255 ms）改为仅针对持仓标的复用已加载行情与基准指数的纯函数定向 3 日偏离计算（< 2 ms），并将风控读缓存 TTL 提升至 300s（写时 O(1) 版本失效）；前端 [pages/risk/index.tsx](../frontend/src/pages/risk/index.tsx) 改为 4 子视图与持仓弹窗按需 `React.lazy` + 骨架屏，[MainLayout.tsx](../frontend/src/app/layouts/MainLayout.tsx) 接入顶栏 120ms 悬停预取 [prefetch.ts](../frontend/src/features/risk/prefetch.ts)（同时预加载路由 chunk 与仪表盘数据）。
+
 ## 2026-12-09 - perf(risk,platform): 风控与全站工程提质（解耦拆包、Redis 缓存与线程卸载、ECharts 按需热力图、OpenAPI↔TS 契约门禁与 Tier 1 基准）
 
 - **后端性能、解耦与可观测性**：[database.py](../backend/app/core/database.py) / [deps.py](../backend/app/api/deps.py) 新增只读 `ReadDbDep`（跳过 GET 无效 commit 并设 PG `statement_timeout=10s`）；[main.py](../backend/app/main.py) 增加 `Server-Timing` 与 `>=500ms` 慢请求告警中间件；新增共享排雷 SSOT [red_flag_service.py](../backend/app/services/red_flag_service.py) 对齐 `company_analytics` 口径；将 `risk_service.py`（1,583 → 97 行兼容门面）拆分为 [app/services/risk/](../backend/app/services/risk/__init__.py) 4 个子模块，接入 `risk:v1:*` 版本化 Redis 缓存（写时 O(1) 失效 + `X-Cache` 头）与 `asyncio.to_thread` 纯计算卸载。

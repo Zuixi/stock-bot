@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Alert, Button, Grid, Space, Spin, message } from "antd";
+import { lazy, Suspense, useState } from "react";
+import { Alert, Button, Grid, Skeleton, Space, Spin, message } from "antd";
 import { ImportOutlined, PlusOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,17 +8,57 @@ import {
   importRiskPositions,
   type RiskDataSource,
 } from "@/shared/api/risk";
-import {
-  PortfolioEditorModal,
-  RiskCommandBar,
-  RiskOverviewView,
-  RiskPortfolioView,
-  RiskPositionsView,
-  RiskRulesAuditView,
-  RiskSectionGuard,
-  RiskSystemicView,
-} from "@/features/risk";
+import { RiskCommandBar } from "@/features/risk/components/RiskCommandBar";
+import { RiskOverviewView } from "@/features/risk/components/RiskOverviewView";
+import { RiskSectionGuard } from "@/features/risk/components/RiskSectionGuard";
 import "@/features/risk/risk.css";
+
+const RiskPositionsView = lazy(() =>
+  import("@/features/risk/components/RiskPositionsView").then((m) => ({ default: m.RiskPositionsView })),
+);
+const RiskPortfolioView = lazy(() =>
+  import("@/features/risk/components/RiskPortfolioView").then((m) => ({ default: m.RiskPortfolioView })),
+);
+const RiskSystemicView = lazy(() =>
+  import("@/features/risk/components/RiskSystemicView").then((m) => ({ default: m.RiskSystemicView })),
+);
+const RiskRulesAuditView = lazy(() =>
+  import("@/features/risk/components/RiskRulesAuditView").then((m) => ({ default: m.RiskRulesAuditView })),
+);
+const PortfolioEditorModal = lazy(() =>
+  import("@/features/risk/components/PortfolioEditorModal").then((m) => ({ default: m.PortfolioEditorModal })),
+);
+
+function RiskDashboardSkeleton() {
+  return (
+    <div className="rk-shell" aria-busy="true">
+      <div className="rk-panel">
+        <Skeleton active title={{ width: "28%" }} paragraph={{ rows: 2 }} />
+      </div>
+      <div className="rk-kpis">
+        {[0, 1, 2, 3].map((k) => (
+          <div key={k} className="rk-kpi">
+            <Skeleton active title={{ width: "55%" }} paragraph={{ rows: 1 }} />
+          </div>
+        ))}
+      </div>
+      <div className="rk-grid-2">
+        <div className="rk-panel">
+          <Skeleton active title={{ width: "36%" }} paragraph={{ rows: 6 }} />
+        </div>
+        <div className="rk-panel">
+          <Skeleton active title={{ width: "42%" }} paragraph={{ rows: 6 }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const subviewFallback = (
+  <div style={{ padding: 48, textAlign: "center" }}>
+    <Spin />
+  </div>
+);
 
 const MOBILE_CHANNELS = [
   { path: "/risk", label: "风控驾驶舱" },
@@ -64,7 +104,7 @@ export default function RiskPage() {
   const dashboardQuery = useQuery({
     queryKey: ["risk-dashboard", source, windowDays],
     queryFn: () => fetchRiskDashboard({ source, window: windowDays }),
-    staleTime: 30_000,
+    staleTime: 60_000,
     placeholderData: (prev) => prev,
   });
 
@@ -100,11 +140,7 @@ export default function RiskPage() {
 
   const renderPortfolioBoundBody = () => {
     if (dashboardQuery.isLoading && !dashboard) {
-      return (
-        <div style={{ padding: 64, textAlign: "center" }}>
-          <Spin size="large" />
-        </div>
-      );
+      return <RiskDashboardSkeleton />;
     }
 
     if (dashboardQuery.isError || !dashboard) {
@@ -150,14 +186,18 @@ export default function RiskPage() {
     if (pathname === "/risk/positions") {
       return (
         <RiskSectionGuard title="个股防线台账" resetKey={`${pathname}:${source}:${windowDays}`}>
-          <RiskPositionsView dashboard={dashboard} />
+          <Suspense fallback={subviewFallback}>
+            <RiskPositionsView dashboard={dashboard} />
+          </Suspense>
         </RiskSectionGuard>
       );
     }
     if (pathname === "/risk/portfolio") {
       return (
         <RiskSectionGuard title="组合暴露与压测" resetKey={`${pathname}:${source}:${windowDays}`}>
-          <RiskPortfolioView dashboard={dashboard} source={source} />
+          <Suspense fallback={subviewFallback}>
+            <RiskPortfolioView dashboard={dashboard} source={source} />
+          </Suspense>
         </RiskSectionGuard>
       );
     }
@@ -172,13 +212,17 @@ export default function RiskPage() {
   if (pathname === "/risk/systemic") {
     body = (
       <RiskSectionGuard title="系统性风险预案" resetKey={pathname}>
-        <RiskSystemicView />
+        <Suspense fallback={subviewFallback}>
+          <RiskSystemicView />
+        </Suspense>
       </RiskSectionGuard>
     );
   } else if (pathname === "/risk/rules") {
     body = (
       <RiskSectionGuard title="规则引擎与审计" resetKey={pathname}>
-        <RiskRulesAuditView />
+        <Suspense fallback={subviewFallback}>
+          <RiskRulesAuditView />
+        </Suspense>
       </RiskSectionGuard>
     );
   } else {
@@ -205,7 +249,11 @@ export default function RiskPage() {
         onOpenEditor={() => setEditorOpen(true)}
       />
       {body}
-      <PortfolioEditorModal open={editorOpen} onClose={() => setEditorOpen(false)} />
+      {editorOpen && (
+        <Suspense fallback={null}>
+          <PortfolioEditorModal open={editorOpen} onClose={() => setEditorOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

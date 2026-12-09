@@ -7,9 +7,18 @@ import {
   fetchSystemicRisk,
 } from "@/shared/api/risk";
 
+export function prefetchRiskEntry(queryClient: QueryClient): void {
+  void import("@/pages/risk");
+  void queryClient.prefetchQuery({
+    queryKey: ["risk-dashboard", "portfolio", 250],
+    queryFn: () => fetchRiskDashboard({ source: "portfolio", window: 250 }),
+    staleTime: 60_000,
+  });
+}
+
 /**
  * Sidebar hover-intent prefetch for /risk sub-routes.
- * Preloads the matching React Query cache entries using the same query keys as RiskPage & subviews.
+ * Preloads the matching React Query cache entries and lazy view chunks.
  */
 export function prefetchRiskNavPath(path: string, queryClient: QueryClient): void {
   const cleanPath = path.split("?")[0];
@@ -18,19 +27,23 @@ export function prefetchRiskNavPath(path: string, queryClient: QueryClient): voi
     void queryClient.prefetchQuery({
       queryKey: ["risk-dashboard", "portfolio", 250],
       queryFn: () => fetchRiskDashboard({ source: "portfolio", window: 250 }),
-      staleTime: 30_000,
+      staleTime: 60_000,
     });
-    if (cleanPath === "/risk/portfolio") {
+    if (cleanPath === "/risk/positions") {
+      void import("./components/RiskPositionsView");
+    } else if (cleanPath === "/risk/portfolio") {
+      void import("./components/RiskPortfolioView");
       void queryClient.prefetchQuery({
         queryKey: ["risk-stress-test", "portfolio"],
         queryFn: () => fetchStressTests("portfolio"),
-        staleTime: 30_000,
+        staleTime: 60_000,
       });
     }
     return;
   }
 
   if (cleanPath === "/risk/systemic") {
+    void import("./components/RiskSystemicView");
     void queryClient.prefetchQuery({
       queryKey: ["risk-systemic"],
       queryFn: fetchSystemicRisk,
@@ -40,6 +53,7 @@ export function prefetchRiskNavPath(path: string, queryClient: QueryClient): voi
   }
 
   if (cleanPath === "/risk/rules") {
+    void import("./components/RiskRulesAuditView");
     void queryClient.prefetchQuery({
       queryKey: ["risk-rules"],
       queryFn: fetchRiskRules,

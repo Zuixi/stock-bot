@@ -33,7 +33,7 @@ export function CorrelationHeatmapCard({ correlation }: CorrelationHeatmapCardPr
           return `${a} × ${b}<br/>相关系数：<b class="num">${val != null ? fmtFixed(val, 2) : "—"}</b>`;
         },
       },
-      grid: { left: 78, right: 24, top: 18, bottom: 52 },
+      grid: { left: 12, right: 16, top: 18, bottom: 52, containLabel: true },
       xAxis: {
         type: "category",
         data: labels,

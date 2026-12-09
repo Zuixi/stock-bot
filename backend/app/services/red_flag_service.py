@@ -11,6 +11,7 @@ Thresholds are aligned with `app.services.company_analytics.count_screener_red_f
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -24,8 +25,10 @@ from app.models.company_dossier import (
     CompanyEarningsEvent,
     CompanyPledgeStat,
 )
+from app.models.index_daily import IndexDaily
 from app.models.market_data import ShareFloat
-from app.services import regulatory_anomaly_service
+from app.models.stock import Stock
+from app.services import regulatory_anomaly as reg
 from app.services import risk_analytics as ra
 
 logger = logging.getLogger(__name__)
@@ -81,6 +84,7 @@ async def load_stock_red_flags(
     *,
     enable_unlock: bool = True,
     enable_regulatory: bool = True,
+    quotes_by_sym: Mapping[str, Sequence[ra.QuoteBar]] | None = None,
 ) -> tuple[dict[str, list[ra.RedFlagItem]], list[str]]:
     """Load stock red flags across pledge, audit, 90d unlock, earnings, and regulatory radar."""
     flags: dict[str, list[ra.RedFlagItem]] = {sym: [] for sym in meta}
@@ -238,27 +242,87 @@ async def load_stock_red_flags(
         logger.debug("earnings red-flag query skipped: %s", exc)
         notes.append("业绩预告数据暂不可用")
 
-    # 5. Regulatory anomaly radar
-    if enable_regulatory and cache is not None:
+    # 5. Regulatory anomaly (held-stocks-only 3d deviation; avoids 2s+ market scan)
+    if enable_regulatory and quotes_by_sym:
         try:
             async with db.begin_nested():
-                radar = await regulatory_anomaly_service.get_radar(cache, as_of, 10)
-                for item in radar.get("items", []):
-                    sym = _norm_symbol(str(item.get("symbol") or ""))
-                    status = str(item.get("status") or "")
-                    if sym in flags and status in ("triggered", "near"):
-                        reg_lvl: Literal["crit", "warn"] = (
-                            "crit" if status == "triggered" else "warn"
+                board_rows = (
+                    await db.execute(
+                        select(Stock.symbol, Stock.exchange, Stock.market, Stock.name).where(
+                            Stock.id.in_(stock_ids)
                         )
-                        flags[sym].append(
-                            ra.RedFlagItem(
-                                level=reg_lvl,
-                                code="regulatory",
-                                label=f"监管异动({status})",
+                    )
+                ).all()
+                rules_by_sym: dict[str, reg.ResolvedRule] = {}
+                needed_benchmarks: set[str] = set()
+                for sym_raw, ex, brd, nm in board_rows:
+                    sym_n = _norm_symbol(sym_raw)
+                    if sym_n in flags and len(quotes_by_sym.get(sym_n, ())) >= 4:
+                        rr = reg.resolve_rule(ex, brd, nm)
+                        rules_by_sym[sym_n] = rr
+                        needed_benchmarks.add(rr.benchmark_code)
+
+                if needed_benchmarks:
+                    bench_lo = ref_dt - timedelta(days=20)
+                    idx_rows = (
+                        await db.execute(
+                            select(
+                                IndexDaily.ts_code,
+                                IndexDaily.trade_date,
+                                IndexDaily.close,
                             )
+                            .where(
+                                IndexDaily.ts_code.in_(list(needed_benchmarks)),
+                                IndexDaily.trade_date >= bench_lo,
+                                IndexDaily.trade_date <= ref_dt,
+                            )
+                            .order_by(IndexDaily.ts_code.asc(), IndexDaily.trade_date.asc())
                         )
+                    ).all()
+                    idx_pct_map: dict[str, dict[date, float]] = {}
+                    prev_by_code: dict[str, float] = {}
+                    for ts_code, td, close_v in idx_rows:
+                        c = float(close_v)
+                        prev_c = prev_by_code.get(ts_code)
+                        if prev_c is not None and prev_c > 0:
+                            pct = reg.pct_change(c, prev_c)
+                            if pct is not None:
+                                idx_pct_map.setdefault(ts_code, {})[td] = pct
+                        prev_by_code[ts_code] = c
+
+                    for sym_n, rr in rules_by_sym.items():
+                        bars = quotes_by_sym.get(sym_n, ())
+                        if len(bars) < 4:
+                            continue
+                        b_map = idx_pct_map.get(rr.benchmark_code, {})
+                        tail = bars[-4:]
+                        devs: list[float | None] = []
+                        for i in range(1, len(tail)):
+                            sp = reg.pct_change(tail[i].close, tail[i - 1].close)
+                            ip = b_map.get(tail[i].trade_date)
+                            devs.append(reg.daily_deviation(sp, ip))
+                        dev3 = reg.window_sum(devs, reg.WINDOW_DAYS)
+                        best_status = "watch"
+                        for direction in reg.DIRECTIONS:
+                            st = reg.status_of(dev3, rr.threshold_pct, direction=direction)
+                            if st == "triggered":
+                                best_status = "triggered"
+                                break
+                            if st == "near":
+                                best_status = "near"
+                        if best_status in ("triggered", "near"):
+                            reg_lvl: Literal["crit", "warn"] = (
+                                "crit" if best_status == "triggered" else "warn"
+                            )
+                            flags[sym_n].append(
+                                ra.RedFlagItem(
+                                    level=reg_lvl,
+                                    code="regulatory",
+                                    label=f"监管异动({best_status})",
+                                )
+                            )
         except Exception as exc:
-            logger.debug("regulatory radar penetration skipped: %s", exc)
+            logger.debug("regulatory anomaly check skipped: %s", exc)
             notes.append("监管异动雷达暂不可用")
 
     return flags, notes

@@ -3,6 +3,8 @@
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 /* Persistent Command Bar */
@@ -97,6 +99,7 @@
   background: var(--bg-elevated);
   padding: 16px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .rk-panel__head {
@@ -151,6 +154,7 @@
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   min-width: 0;
+  overflow: hidden;
 }
 
 .rk-kpi__label {

@@ -14,7 +14,7 @@ import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
 import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/content";
 import { prefetchSentimentNavPath } from "@/features/sentiment/prefetch";
-import { prefetchRiskNavPath } from "@/features/risk/prefetch";
+import { prefetchRiskEntry, prefetchRiskNavPath } from "@/features/risk/prefetch";
 import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE, RISK_MODULE_TREE, SENTIMENT_MODULE_TREE } from "@/app/router/route-manifest";
 import { routeOutletKey } from "@/app/router/routeKey";
 
@@ -159,6 +159,18 @@ export function MainLayout() {
     location.pathname === "/industry" ||
     location.pathname.startsWith("/industry/");
 
+  const handleTopNavHover = useCallback(
+    (node: NavNode) => {
+      if (!isAuthenticated || !node.path) return;
+      if (node.path === "/risk") {
+        prefetchRiskEntry(queryClient);
+      } else if (node.path === "/sentiment") {
+        prefetchSentimentNavPath("/sentiment", queryClient);
+      }
+    },
+    [isAuthenticated, queryClient],
+  );
+
   const handleSideNavHover = useCallback(
     (node: NavNode) => {
       if (!node.path) return;
@@ -179,7 +191,7 @@ export function MainLayout() {
         </Typography.Title>
         <div style={{ flex: "0 1 220px", minWidth: 0, maxWidth: 560, display: "flex" }}><SearchBar /></div>
         <div data-testid="primary-nav" style={{ flex: "1 1 auto", minWidth: 0, display: "flex" }}>
-          <NavTree nodes={navNodes} mode="horizontal" style={TOP_NAV_STYLE} data-testid="top-nav" />
+          <NavTree nodes={navNodes} mode="horizontal" onItemHover={handleTopNavHover} style={TOP_NAV_STYLE} data-testid="top-nav" />
         </div>
         {triageHits != null && triageHits > 0 ? <Badge count={triageHits} size="small">{watchBtn}</Badge> : watchBtn}
         <ThemeToggle />
