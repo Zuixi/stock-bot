@@ -4,7 +4,7 @@ import {
   DashboardOutlined, DeploymentUnitOutlined, ExperimentOutlined, SafetyCertificateOutlined, StarOutlined, SwapOutlined,
 } from "@ant-design/icons";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { SearchBar } from "@/features/search/components/SearchBar";
 import { UserMenu, useAuthStore } from "@/features/auth";
@@ -13,6 +13,7 @@ import { ModuleSideNav, NavTree, matchActiveKey, type NavItem, type NavNode, typ
 import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer";
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
 import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/content";
+import { prefetchSentimentNavPath } from "@/features/sentiment/prefetch";
 import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE, SENTIMENT_MODULE_TREE } from "@/app/router/route-manifest";
 import { routeOutletKey } from "@/app/router/routeKey";
 
@@ -74,6 +75,7 @@ function decorateNewsTree(nodes: NavNode[], summary?: ContentNavSummary): NavNod
 export function MainLayout() {
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
   const { hasPermission } = useAuthStore();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -152,6 +154,15 @@ export function MainLayout() {
     location.pathname === "/industry" ||
     location.pathname.startsWith("/industry/");
 
+  const handleSideNavHover = useCallback(
+    (node: NavNode) => {
+      if (isSentimentRoute && node.path) {
+        prefetchSentimentNavPath(node.path, queryClient);
+      }
+    },
+    [isSentimentRoute, queryClient],
+  );
+
   return (
     <Layout style={{ height: "100dvh", background: "var(--bg-page)", overflow: "hidden" }}>
       <Header style={{ display: "flex", alignItems: "center", gap: 20, padding: "0 24px", borderBottom: "1px solid var(--border)", zIndex: 100, background: "var(--bg-panel)" }}>
@@ -168,7 +179,15 @@ export function MainLayout() {
       </Header>
 
       <Layout style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-        {screens.lg ? <ModuleSideNav key={moduleKey} nodes={moduleTree} defaultOpenKeys={moduleDefaultOpenKeys} collapsed={!screens.xxl} /> : null}
+        {screens.lg ? (
+          <ModuleSideNav
+            key={moduleKey}
+            nodes={moduleTree}
+            defaultOpenKeys={moduleDefaultOpenKeys}
+            collapsed={!screens.xxl}
+            onItemHover={isSentimentRoute ? handleSideNavHover : undefined}
+          />
+        ) : null}
         <Content style={{ padding: moduleTree.length ? "16px 20px" : "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", overscrollBehavior: "contain", overflowAnchor: "none" }}>
           <div style={isWideWorkspace ? undefined : { maxWidth: 1400, margin: "0 auto" }}>
             <ErrorBoundary resetKey={routeOutletKey(location.pathname)}>
