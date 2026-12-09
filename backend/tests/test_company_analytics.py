@@ -229,6 +229,139 @@ def test_companies_routes_mounted_on_api_v1() -> None:
     assert "/api/v1/companies/compare" in paths
     assert "/api/v1/companies/{symbol}/analysis" in paths
     assert "/api/v1/companies/{symbol}/statements" in paths
+    assert "/api/v1/companies/{symbol}/sync-dossier" in paths
+
+
+def test_phase2_red_flags_pledge_audit_goodwill() -> None:
+    from app.schemas.company import AuditOpinionItemOut
+
+    corp = _bundle(
+        date(2025, 12, 31),
+        rev=100e8,
+        np=15e8,
+        deduct=14e8,
+        ocf=18e8,
+        sale_cash=105e8,
+        ta=200e8,
+        eq=100e8,
+        cash=30e8,
+        st_b=10e8,
+        st_n=0.0,
+        lt_b=10e8,
+        bond=0.0,
+    )
+    ttm = ca.compute_latest_ttm_flows([corp])
+    ev = ca.compute_enterprise_value(
+        total_mv_wan=3_000_000.0,
+        total_share_wan=None,
+        float_share_wan=None,
+        free_share_wan=None,
+        dv_ratio=2.0,
+        buyback_12m_yuan=None,
+        latest_bal=corp.bal,
+        ttm_flows=ttm,
+    )
+    eq = ca.compute_earnings_quality([corp], ttm)
+    flags = ca.evaluate_red_flags(
+        ev=ev,
+        eq=eq,
+        latest_bal=corp.bal,
+        revision_periods=[],
+        upcoming_floats_90d_ratio=0.0,
+        block_trade_90d_discount_pct=None,
+        block_trade_90d_amount_yi=None,
+        is_financial=False,
+        pledge_ratio_pct=35.5,
+        audits=[
+            AuditOpinionItemOut(
+                end_date=date(2025, 12, 31),
+                audit_result="保留意见",
+                audit_agency="B事务所",
+            ),
+            AuditOpinionItemOut(
+                end_date=date(2024, 12, 31),
+                audit_result="标准无保留意见",
+                audit_agency="A事务所",
+            ),
+        ],
+        goodwill_yi=36.0,
+    )
+    by_key = {f.key: f for f in flags}
+    assert by_key["equity_pledge"].level == "high"
+    assert by_key["audit_opinion"].level == "high"
+    assert by_key["goodwill_ratio"].level == "high"
+
+    # Low pledge, clean audits with agency switch -> medium, modest goodwill -> pass
+    flags2 = ca.evaluate_red_flags(
+        ev=ev,
+        eq=eq,
+        latest_bal=corp.bal,
+        revision_periods=[],
+        upcoming_floats_90d_ratio=0.0,
+        block_trade_90d_discount_pct=None,
+        block_trade_90d_amount_yi=None,
+        is_financial=False,
+        pledge_ratio_pct=2.0,
+        audits=[
+            AuditOpinionItemOut(
+                end_date=date(2025, 12, 31),
+                audit_result="标准无保留意见",
+                audit_agency="B事务所",
+            ),
+            AuditOpinionItemOut(
+                end_date=date(2024, 12, 31),
+                audit_result="标准无保留意见",
+                audit_agency="A事务所",
+            ),
+        ],
+        goodwill_yi=5.0,
+    )
+    by_key2 = {f.key: f for f in flags2}
+    assert by_key2["equity_pledge"].level == "pass"
+    assert by_key2["audit_opinion"].level == "medium"
+    assert by_key2["goodwill_ratio"].level == "pass"
+
+    # Screener Phase 2 red-flag alignment (pledge & non-standard audit)
+    assert ca.count_screener_red_flags(
+        is_financial=True,
+        ocf_to_net_profit=0.1,
+        debt_to_asset=92.0,
+        upcoming_float_90d_ratio=0.0,
+        pledge_ratio_pct=32.0,
+        has_non_std_audit=True,
+    ) == (2, 0)
+    assert ca.count_screener_red_flags(
+        is_financial=True,
+        ocf_to_net_profit=0.1,
+        debt_to_asset=92.0,
+        upcoming_float_90d_ratio=0.0,
+        pledge_ratio_pct=18.0,
+        has_non_std_audit=False,
+    ) == (0, 1)
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_provider_overlaps_network_io() -> None:
+    import asyncio
+    import time
+
+    from app.core.providers.rate_limited import RateLimitedSyncProvider
+
+    class _FastProvider(RateLimitedSyncProvider):
+        request_interval = 0.02
+
+    p = _FastProvider()
+
+    def _slow_io(x: int) -> int:
+        time.sleep(0.12)
+        return x * 2
+
+    t0 = time.monotonic()
+    res = await asyncio.gather(*(p.invoke_async("demo", _slow_io, i) for i in range(3)))
+    elapsed = time.monotonic() - t0
+    assert res == [0, 2, 4]
+    # Serialized lock-across-IO would take >= 0.36s; lock-free IO finishes in ~0.16s
+    assert elapsed < 0.28, f"Expected overlapped I/O (<0.28s), took {elapsed:.3f}s"
 
 
 def test_financial_sector_exempts_industrial_debt_red_flags() -> None:

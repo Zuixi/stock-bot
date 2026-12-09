@@ -1,14 +1,27 @@
-"""Company-level investment research aggregation service (Phase 1)."""
+"""Company-level investment research aggregation service (Phase 1 + Phase 2 dossier)."""
 
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import desc, func, select
 
+from app.config import settings
 from app.core.redis import CacheClient
+from app.models.company_dossier import (
+    CompanyAuditOpinion,
+    CompanyDividend,
+    CompanyDossierSyncState,
+    CompanyEarningsEvent,
+    CompanyExecutive,
+    CompanyHolderNumber,
+    CompanyHolderTrade,
+    CompanyMainBusiness,
+    CompanyPledgeStat,
+    CompanyTopHolder,
+)
 from app.models.daily_basic import DailyBasicIndicator as Dbi
 from app.models.financial import (
     BalanceSheetFacts,
@@ -27,15 +40,25 @@ from app.models.sw_industry import SwIndustryMember as SwMem
 from app.repositories import daily_basic_repo, financial_repo
 from app.repositories.market_data_repo import ts_code_candidates
 from app.schemas.company import (
+    AuditOpinionItemOut,
     CompanyAnalysisOut,
     CompanyCompareResponseOut,
+    CompanyDossierOut,
     CompanyScreenerItemOut,
     CompanyScreenerResponseOut,
     CompanyStatementsMatrixOut,
+    DividendItemOut,
+    EarningsEventItemOut,
+    ExecutiveItemOut,
+    HolderNumberPointOut,
+    HolderTradeItemOut,
     IndustryKpiItemOut,
+    MainBusinessItemOut,
     MarginHistoryPointOut,
     PeerMetricOut,
+    PledgeStatItemOut,
     StatementBasis,
+    TopHolderItemOut,
     UpcomingFloatOut,
 )
 from app.schemas.stock import SwChainNode
@@ -415,17 +438,348 @@ async def _load_industry_kpis(
     return wb_key, wb_name, items
 
 
+def _build_main_bz_items(rows: list[CompanyMainBusiness]) -> list[MainBusinessItemOut]:
+    total_sales = sum(r.bz_sales for r in rows if r.bz_sales is not None and r.bz_sales > 0)
+    out: list[MainBusinessItemOut] = []
+    for r in sorted(rows, key=lambda x: x.bz_sales or 0.0, reverse=True):
+        sales = r.bz_sales
+        profit = r.bz_profit
+        cost = r.bz_cost
+        gm: float | None = None
+        if sales and sales > 0:
+            if profit is not None:
+                gm = round((profit / sales) * 100.0, 2)
+            elif cost is not None:
+                gm = round(((sales - cost) / sales) * 100.0, 2)
+        share = round((sales / total_sales) * 100.0, 2) if (sales and total_sales > 0) else None
+        out.append(
+            MainBusinessItemOut(
+                bz_item=r.bz_item,
+                bz_sales_yi=round(sales / 1e8, 2) if sales is not None else None,
+                bz_profit_yi=round(profit / 1e8, 2) if profit is not None else None,
+                bz_cost_yi=round(cost / 1e8, 2) if cost is not None else None,
+                revenue_share_pct=share,
+                gross_margin_pct=gm,
+            )
+        )
+    return out
+
+
+async def _load_company_dossier(db: Sess, stock_id: int) -> CompanyDossierOut:
+    state = await db.get(CompanyDossierSyncState, stock_id)
+
+    bz_rows = (
+        (
+            await db.execute(
+                select(CompanyMainBusiness)
+                .where(CompanyMainBusiness.stock_id == stock_id)
+                .order_by(desc(CompanyMainBusiness.end_date))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    latest_bz_date = bz_rows[0].end_date if bz_rows else None
+    bz_latest = [r for r in bz_rows if r.end_date == latest_bz_date]
+    bz_products = _build_main_bz_items([r for r in bz_latest if r.bz_type == "P"])
+    bz_regions = _build_main_bz_items([r for r in bz_latest if r.bz_type == "D"])
+
+    exec_rows = (
+        (
+            await db.execute(
+                select(CompanyExecutive)
+                .where(CompanyExecutive.stock_id == stock_id)
+                .order_by(
+                    CompanyExecutive.end_date.is_not(None),
+                    desc(CompanyExecutive.reward_wan).nulls_last(),
+                    desc(CompanyExecutive.hold_vol).nulls_last(),
+                    CompanyExecutive.name,
+                )
+                .limit(24)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    executives = [
+        ExecutiveItemOut(
+            name=e.name,
+            title=e.title,
+            lev=e.lev,
+            gender=e.gender,
+            edu=e.edu,
+            begin_date=e.begin_date,
+            end_date=e.end_date,
+            reward_wan=round(e.reward_wan, 2) if e.reward_wan is not None else None,
+            hold_vol_wan=round(e.hold_vol / 1e4, 2) if e.hold_vol is not None else None,
+        )
+        for e in exec_rows
+    ]
+
+    div_rows = (
+        (
+            await db.execute(
+                select(CompanyDividend)
+                .where(CompanyDividend.stock_id == stock_id)
+                .order_by(
+                    desc(CompanyDividend.end_date), desc(CompanyDividend.ann_date).nulls_last()
+                )
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    dividends = [
+        DividendItemOut(
+            end_date=d.end_date,
+            ann_date=d.ann_date,
+            div_proc=d.div_proc,
+            cash_div_tax=round(d.cash_div_tax, 4) if d.cash_div_tax is not None else None,
+            cash_div=round(d.cash_div, 4) if d.cash_div is not None else None,
+            stk_div=round(d.stk_div, 4) if d.stk_div is not None else None,
+            ex_date=d.ex_date,
+            pay_date=d.pay_date,
+        )
+        for d in div_rows
+    ]
+
+    trade_rows = (
+        (
+            await db.execute(
+                select(CompanyHolderTrade)
+                .where(CompanyHolderTrade.stock_id == stock_id)
+                .order_by(desc(CompanyHolderTrade.ann_date))
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    holder_trades = [
+        HolderTradeItemOut(
+            ann_date=t.ann_date,
+            holder_name=t.holder_name,
+            holder_type=t.holder_type,
+            in_de=t.in_de,
+            change_vol_wan=round(t.change_vol / 1e4, 2) if t.change_vol is not None else None,
+            change_ratio=round(t.change_ratio, 4) if t.change_ratio is not None else None,
+            after_ratio=round(t.after_ratio, 2) if t.after_ratio is not None else None,
+            avg_price=round(t.avg_price, 2) if t.avg_price is not None else None,
+        )
+        for t in trade_rows
+    ]
+
+    th_rows = (
+        (
+            await db.execute(
+                select(CompanyTopHolder)
+                .where(CompanyTopHolder.stock_id == stock_id)
+                .order_by(
+                    desc(CompanyTopHolder.end_date), desc(CompanyTopHolder.hold_ratio).nulls_last()
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    latest_th_date = th_rows[0].end_date if th_rows else None
+    top10 = [
+        TopHolderItemOut(
+            holder_name=h.holder_name,
+            holder_type=h.holder_type,
+            hold_amount_wan=round(h.hold_amount / 1e4, 2) if h.hold_amount is not None else None,
+            hold_ratio=round(h.hold_ratio, 2) if h.hold_ratio is not None else None,
+            hold_float_ratio=(
+                round(h.hold_float_ratio, 2) if h.hold_float_ratio is not None else None
+            ),
+            hold_change_wan=round(h.hold_change / 1e4, 2) if h.hold_change is not None else None,
+        )
+        for h in th_rows
+        if h.holder_kind == "top10" and h.end_date == latest_th_date
+    ][:10]
+    float10 = [
+        TopHolderItemOut(
+            holder_name=h.holder_name,
+            holder_type=h.holder_type,
+            hold_amount_wan=round(h.hold_amount / 1e4, 2) if h.hold_amount is not None else None,
+            hold_ratio=round(h.hold_ratio, 2) if h.hold_ratio is not None else None,
+            hold_float_ratio=(
+                round(h.hold_float_ratio, 2) if h.hold_float_ratio is not None else None
+            ),
+            hold_change_wan=round(h.hold_change / 1e4, 2) if h.hold_change is not None else None,
+        )
+        for h in th_rows
+        if h.holder_kind == "float10" and h.end_date == latest_th_date
+    ][:10]
+
+    hnum_rows = (
+        (
+            await db.execute(
+                select(CompanyHolderNumber)
+                .where(CompanyHolderNumber.stock_id == stock_id)
+                .order_by(CompanyHolderNumber.end_date.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    holder_numbers = [
+        HolderNumberPointOut(end_date=n.end_date, holder_num=n.holder_num) for n in hnum_rows[-16:]
+    ]
+
+    pledge_rows = (
+        (
+            await db.execute(
+                select(CompanyPledgeStat)
+                .where(CompanyPledgeStat.stock_id == stock_id)
+                .order_by(CompanyPledgeStat.end_date.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    pledge_history = [
+        PledgeStatItemOut(
+            end_date=p.end_date,
+            pledge_count=p.pledge_count,
+            unrest_pledge_wan=round(p.unrest_pledge, 2) if p.unrest_pledge is not None else None,
+            rest_pledge_wan=round(p.rest_pledge, 2) if p.rest_pledge is not None else None,
+            total_share_wan=round(p.total_share, 2) if p.total_share is not None else None,
+            pledge_ratio=round(p.pledge_ratio, 2) if p.pledge_ratio is not None else None,
+        )
+        for p in pledge_rows[-24:]
+    ]
+    pledge_latest = pledge_history[-1] if pledge_history else None
+
+    audit_rows = (
+        (
+            await db.execute(
+                select(CompanyAuditOpinion)
+                .where(CompanyAuditOpinion.stock_id == stock_id)
+                .order_by(desc(CompanyAuditOpinion.end_date))
+                .limit(5)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    audits = [
+        AuditOpinionItemOut(
+            end_date=a.end_date,
+            ann_date=a.ann_date,
+            audit_result=a.audit_result,
+            audit_fees_wan=round(a.audit_fees / 1e4, 2) if a.audit_fees is not None else None,
+            audit_agency=a.audit_agency,
+            audit_sign=a.audit_sign,
+        )
+        for a in audit_rows
+    ]
+
+    ev_rows = (
+        (
+            await db.execute(
+                select(CompanyEarningsEvent)
+                .where(CompanyEarningsEvent.stock_id == stock_id)
+                .order_by(desc(CompanyEarningsEvent.ann_date))
+                .limit(12)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    earnings_events = [
+        EarningsEventItemOut(
+            event_kind=e.event_kind,
+            end_date=e.end_date,
+            ann_date=e.ann_date,
+            event_type=e.event_type,
+            p_change_min=round(e.p_change_min, 2) if e.p_change_min is not None else None,
+            p_change_max=round(e.p_change_max, 2) if e.p_change_max is not None else None,
+            net_profit_min_yi=(
+                round(e.net_profit_min_yi, 2) if e.net_profit_min_yi is not None else None
+            ),
+            net_profit_max_yi=(
+                round(e.net_profit_max_yi, 2) if e.net_profit_max_yi is not None else None
+            ),
+            revenue_yi=round(e.revenue_yi, 2) if e.revenue_yi is not None else None,
+            eps=round(e.eps, 3) if e.eps is not None else None,
+            summary=e.summary,
+        )
+        for e in ev_rows
+    ]
+
+    return CompanyDossierOut(
+        synced_at=state.synced_at if state else None,
+        status=state.status if state else None,
+        goodwill_yi=round(state.goodwill_yi, 2)
+        if (state and state.goodwill_yi is not None)
+        else None,
+        goodwill_period=state.goodwill_period if state else None,
+        main_business_period=latest_bz_date,
+        main_business_products=bz_products,
+        main_business_regions=bz_regions,
+        executives=executives,
+        dividends=dividends,
+        holder_trades=holder_trades,
+        top10_period=latest_th_date,
+        top10_holders=top10,
+        top10_floatholders=float10,
+        holder_numbers=holder_numbers,
+        pledge_latest=pledge_latest,
+        pledge_history=pledge_history,
+        audits=audits,
+        earnings_events=earnings_events,
+    )
+
+
+async def sync_company_dossier_now(
+    db: Sess, cache: CacheClient | None, symbol: str
+) -> dict[str, Any]:
+    from app.services.company_dossier_ingest import CompanyDossierIngestService  # noqa: PLC0415
+
+    sym = symbol.strip().upper().split(".")[0]
+    stock = await _resolve_stock_by_symbol(db, sym)
+    res = await CompanyDossierIngestService().sync_stock_dossier(db, stock, force=True)
+    if cache:
+        await cache.delete(f"company:analysis:v4:{stock.symbol}")
+    return res
+
+
 async def get_company_analysis(
     db: Sess, cache: CacheClient | None, symbol: str
 ) -> CompanyAnalysisOut:
     sym = symbol.strip().upper().split(".")[0]
-    ckey = f"company:analysis:v3:{sym}"
+    ckey = f"company:analysis:v4:{sym}"
     if cache and (hit := await cache.get(ckey)) is not None:
         return CompanyAnalysisOut(**hit)
 
     from app.services import market_service as ms  # noqa: PLC0415
 
     stock = await _resolve_stock_by_symbol(db, sym)
+
+    dossier = await _load_company_dossier(db, stock.id)
+
+    # Non-blocking Stale-While-Revalidate: return PG data immediately (<50ms) and trigger
+    # coalesced background sync in an independent DB session when dossier is missing or stale.
+    if settings.tushare_token:
+        from app.services.company_dossier_ingest import (  # noqa: PLC0415
+            DEFAULT_DOSSIER_TTL_DAYS,
+            is_background_sync_inflight,
+            schedule_background_dossier_sync,
+        )
+
+        stale_cutoff = datetime.now(UTC) - timedelta(days=DEFAULT_DOSSIER_TTL_DAYS)
+        is_stale = (
+            dossier.synced_at is None
+            or dossier.status == "error"
+            or dossier.synced_at < stale_cutoff
+        )
+        if is_stale:
+            schedule_background_dossier_sync(stock.id, stock.symbol, cache)
+            dossier.status = "syncing"
+        elif is_background_sync_inflight(stock.id):
+            dossier.status = "syncing"
     sw_raw = await ms.get_sw_chain_by_symbol(db, stock.symbol)
     sw_chain = [SwChainNode(**n) for n in sw_raw]
     sw_l1 = next((n for n in sw_chain if n.level == 1), None)
@@ -564,6 +918,9 @@ async def get_company_analysis(
         block_trade_90d_discount_pct=bt_disc,
         block_trade_90d_amount_yi=bt_amt_yi,
         is_financial=ca.is_financial_sector(sw_l1.name if sw_l1 else None),
+        pledge_ratio_pct=(dossier.pledge_latest.pledge_ratio if dossier.pledge_latest else None),
+        audits=dossier.audits,
+        goodwill_yi=dossier.goodwill_yi,
     )
 
     peer_stocks = await _load_sw_peers(db, sw_l3.code if sw_l3 else None, stock, limit=12)
@@ -617,8 +974,9 @@ async def get_company_analysis(
         block_trade_90d_discount_pct=bt_disc,
         repurchase_5y_yi=repurchase_5y_yi,
         revision_periods=rev_dates,
+        dossier=dossier,
     )
-    if cache:
+    if cache and dossier.status != "syncing":
         await cache.set(ckey, result.model_dump(mode="json"), ttl=300)
     return result
 
@@ -673,7 +1031,7 @@ async def list_company_screener(
     page_size: int = 30,
 ) -> CompanyScreenerResponseOut:
     """Institutional coverage universe & screener with red-flag & quality filters."""
-    ckey = "company:screener:universe:v2"
+    ckey = "company:screener:universe:v3"
     universe_rows: list[dict[str, Any]] | None = None
     sw_l1_opts: list[str] = []
     as_of_date: date | None = None
@@ -831,6 +1189,27 @@ async def _build_screener_universe(
         sym = str(tsc).split(".")[0]
         float_by_sym[sym] = float_by_sym.get(sym, 0.0) + float(ratio or 0.0)
 
+    # Phase 2 red-flag alignment: latest equity pledge ratio & non-standard audit opinion
+    pledge_rows = (
+        await db.execute(
+            select(CompanyPledgeStat.stock_id, CompanyPledgeStat.pledge_ratio)
+            .distinct(CompanyPledgeStat.stock_id)
+            .order_by(CompanyPledgeStat.stock_id, desc(CompanyPledgeStat.end_date))
+        )
+    ).all()
+    pledge_by_sid: dict[int, float | None] = {int(sid): to_float(pr) for sid, pr in pledge_rows}
+
+    audit_rows = (
+        await db.execute(
+            select(CompanyAuditOpinion.stock_id, CompanyAuditOpinion.audit_result)
+            .distinct(CompanyAuditOpinion.stock_id)
+            .order_by(CompanyAuditOpinion.stock_id, desc(CompanyAuditOpinion.end_date))
+        )
+    ).all()
+    non_std_audit_sids: set[int] = {
+        int(sid) for sid, res in audit_rows if res and "标准无保留" not in str(res)
+    }
+
     out: list[dict[str, Any]] = []
     for s in stocks:
         dbi = dbi_map.get(s.id)
@@ -845,6 +1224,8 @@ async def _build_screener_universe(
             ocf_to_net_profit=ocf_np,
             debt_to_asset=debt_a,
             upcoming_float_90d_ratio=uf,
+            pledge_ratio_pct=pledge_by_sid.get(s.id),
+            has_non_std_audit=s.id in non_std_audit_sids,
         )
 
         dv_raw = dbi.dv_ttm if (dbi and dbi.dv_ttm is not None) else (dbi.dv_ratio if dbi else None)

@@ -1,7 +1,30 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Alert, Button, Card, Col, Descriptions, Empty, Row, Space, Statistic, Table, Tag, Typography } from "antd";
-import type { CompanyAnalysis, UpcomingFloatItem } from "@/shared/api/company";
+import {
+  Button,
+  Card,
+  Col,
+  Descriptions,
+  Empty,
+  Progress,
+  Row,
+  Segmented,
+  Space,
+  Statistic,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
+import type {
+  CompanyAnalysis,
+  DividendItem,
+  EarningsEventItem,
+  ExecutiveItem,
+  HolderTradeItem,
+  MainBusinessItem,
+  TopHolderItem,
+  UpcomingFloatItem,
+} from "@/shared/api/company";
 import type { StockRecord } from "@/shared/types";
 import { EChart } from "@/shared/ui/EChart";
 import { fmtFixed, fmtRatioX, fmtSigned, fmtYi, formatCnDate } from "@/shared/ui";
@@ -149,10 +172,42 @@ export function BasicProfileSection({ stock, analysis, onSelect }: { stock: Stoc
   );
 }
 
-/** 5. 商业模式分析（Phase 1 定量骨架先行） */
+/** 5. 商业模式分析（资产结构 + 主营产品/地区收入毛利拆分） */
 export function BusinessModelSection({ analysis }: { analysis?: CompanyAnalysis }) {
+  const { colors } = useTheme();
+  const [bzView, setBzView] = useState<"P" | "D">("P");
   const biz = analysis?.business_profile;
   const eq = analysis?.earnings_quality;
+  const dossier = analysis?.dossier;
+  const bzList: MainBusinessItem[] =
+    bzView === "P"
+      ? (dossier?.main_business_products ?? [])
+      : (dossier?.main_business_regions ?? []);
+
+  const bzOption = useMemo(() => {
+    const top = bzList.filter((r) => r.bz_sales_yi != null && r.bz_sales_yi > 0).slice(0, 8);
+    if (!top.length) return null;
+    const rev = [...top].reverse();
+    return {
+      tooltip: { trigger: "axis" as const, axisPointer: { type: "shadow" as const } },
+      grid: { left: 110, right: 28, top: 16, bottom: 26 },
+      xAxis: { type: "value" as const, name: "亿元", axisLabel: { formatter: "{value}" } },
+      yAxis: {
+        type: "category" as const,
+        data: rev.map((r) => (r.bz_item.length > 12 ? `${r.bz_item.slice(0, 12)}…` : r.bz_item)),
+      },
+      series: [
+        {
+          name: "营业收入（亿元）",
+          type: "bar" as const,
+          data: rev.map((r) => r.bz_sales_yi),
+          barMaxWidth: 20,
+          itemStyle: { color: colors.accent, borderRadius: [0, 4, 4, 0] },
+        },
+      ],
+    };
+  }, [bzList, colors.accent]);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <Card
@@ -169,7 +224,9 @@ export function BusinessModelSection({ analysis }: { analysis?: CompanyAnalysis 
           </Col>
           <Col xs={12} sm={8} lg={4}>
             <Statistic title="无形资产占比" value={fmtFixed(biz?.intan_asset_ratio, 1, "%")} />
-            <Typography.Text type="secondary" style={{ fontSize: 11 }}>专利/土地/商誉线索</Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              商誉 {fmtYi(dossier?.goodwill_yi, 2)}
+            </Typography.Text>
           </Col>
           <Col xs={12} sm={8} lg={4}>
             <Statistic title="应收账款 / 营收" value={fmtFixed(biz?.ar_to_revenue, 1, "%")} />
@@ -184,19 +241,93 @@ export function BusinessModelSection({ analysis }: { analysis?: CompanyAnalysis 
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>技术驱动强度</Typography.Text>
           </Col>
           <Col xs={12} sm={8} lg={4}>
-            <Statistic title="投资支出 / OCF" value={fmtRatioX(biz?.capex_to_ocf, 2)} />
+            <Statistic title="营收收现比 / 投资比" value={fmtRatioX(eq?.cash_to_revenue, 2)} />
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-              {biz?.capex_to_ocf != null && biz.capex_to_ocf < 0.5 ? "现金收割期特征" : "再投资强度"}
+              投资/OCF {fmtRatioX(biz?.capex_to_ocf, 2)}
             </Typography.Text>
           </Col>
         </Row>
       </Card>
-      <Alert
-        type="info"
-        showIcon
-        message="收现与主营结构"
-        description={`TTM 营收收现比 ${fmtRatioX(eq?.cash_to_revenue, 2)}，经营现金流 ${fmtYi(eq?.ocf_yi, 2)}。主营产品/地区收入毛利拆分（TuShare fina_mainbz）将在 Phase 2 增量接入并自动展示在此处。`}
-      />
+
+      <Card
+        size="small"
+        title="主营业务收入与毛利率拆分"
+        extra={
+          <Space size={8}>
+            {dossier?.main_business_period && (
+              <Tag color="blue">报告期 {formatCnDate(dossier.main_business_period)}</Tag>
+            )}
+            <Segmented
+              size="small"
+              value={bzView}
+              onChange={(v) => setBzView(v as "P" | "D")}
+              options={[
+                { label: `按产品 (${dossier?.main_business_products.length ?? 0})`, value: "P" },
+                { label: `按地区 (${dossier?.main_business_regions.length ?? 0})`, value: "D" },
+              ]}
+            />
+          </Space>
+        }
+      >
+        {bzList.length ? (
+          <Row gutter={[16, 16]}>
+            <Col xs={24} lg={10}>
+              {bzOption ? <EChart option={bzOption} height={260} /> : <Empty description="暂无图表数据" />}
+            </Col>
+            <Col xs={24} lg={14}>
+              <Table<MainBusinessItem>
+                size="small"
+                rowKey="bz_item"
+                pagination={false}
+                dataSource={bzList}
+                columns={[
+                  { title: bzView === "P" ? "主营产品 / 业务" : "销售区域", dataIndex: "bz_item", ellipsis: true },
+                  {
+                    title: "营业收入",
+                    dataIndex: "bz_sales_yi",
+                    align: "right",
+                    width: 100,
+                    render: (v: number | null) => <span className="num">{fmtYi(v, 2)}</span>,
+                  },
+                  {
+                    title: "营收占比",
+                    dataIndex: "revenue_share_pct",
+                    width: 130,
+                    render: (v: number | null) =>
+                      v != null ? (
+                        <Progress
+                          percent={Math.min(100, Math.max(0, v))}
+                          size="small"
+                          format={() => <span className="num">{fmtFixed(v, 1, "%")}</span>}
+                        />
+                      ) : (
+                        "--"
+                      ),
+                  },
+                  {
+                    title: "营业利润",
+                    dataIndex: "bz_profit_yi",
+                    align: "right",
+                    width: 96,
+                    render: (v: number | null) => <span className="num">{fmtYi(v, 2)}</span>,
+                  },
+                  {
+                    title: "毛利率",
+                    dataIndex: "gross_margin_pct",
+                    align: "right",
+                    width: 84,
+                    render: (v: number | null) => (
+                      <strong className="num">{fmtFixed(v, 1, "%")}</strong>
+                    ),
+                  },
+                ]}
+              />
+            </Col>
+          </Row>
+        ) : (
+          <Empty description="暂无主营构成披露数据（金融类或未披露分部）" />
+        )}
+      </Card>
     </div>
   );
 }
@@ -281,12 +412,22 @@ export function CompetitiveMoatSection({ stock, analysis }: { stock: StockRecord
   );
 }
 
-/** 7. 管理层分析（资本配置计分卡 Capital Allocation） */
+/** 7. 管理层分析（资本配置 + 核心高管 + 历年分红 + 重要股东/高管增减持） */
 export function ManagementSection({ stock, analysis }: { stock: StockRecord; analysis?: CompanyAnalysis }) {
   const ev = analysis?.enterprise_value;
+  const dossier = analysis?.dossier;
+  const executives = dossier?.executives ?? [];
+  const dividends = dossier?.dividends ?? [];
+  const holderTrades = dossier?.holder_trades ?? [];
+  const audits = dossier?.audits ?? [];
+  const latestAudit = audits[0];
+
+  const holderTypeLabel = (t: string | null) =>
+    t === "G" ? "高管" : t === "C" ? "公司" : t === "P" ? "个人/机构" : t ?? "--";
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <Card size="small" title="7. 管理层分析 · 资本配置计分卡（Capital Allocation）">
+      <Card size="small" title="7. 管理层分析 · 资本配置与治理计分卡（Capital Allocation）">
         <Row gutter={[16, 16]}>
           <Col xs={12} sm={6}>
             <Statistic title="近12月股份回购" value={fmtYi(ev?.buyback_12m_yi, 2)} />
@@ -301,43 +442,353 @@ export function ManagementSection({ stock, analysis }: { stock: StockRecord; ana
             <Statistic title="股东总回报率(股息+回购)" value={fmtFixed(ev?.total_shareholder_yield_pct, 2, "%")} />
           </Col>
         </Row>
-        <Descriptions size="small" bordered column={{ xs: 1, sm: 2 }} style={{ marginTop: 16 }}>
+        <Descriptions size="small" bordered column={{ xs: 1, sm: 3 }} style={{ marginTop: 16 }}>
           <Descriptions.Item label="实际控制人">{stock.actName ?? "--"}</Descriptions.Item>
           <Descriptions.Item label="投资开支 / 经营现金流">
             <span className="num">{fmtRatioX(analysis?.business_profile.capex_to_ocf, 2)}</span>
           </Descriptions.Item>
+          <Descriptions.Item label="最新审计意见">
+            {latestAudit ? (
+              <Space size={6}>
+                <Tag color={latestAudit.audit_result.includes("标准无保留") ? "success" : "error"} style={{ marginInlineEnd: 0 }}>
+                  {latestAudit.audit_result}
+                </Tag>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {latestAudit.audit_agency ?? ""}
+                </Typography.Text>
+              </Space>
+            ) : (
+              "--"
+            )}
+          </Descriptions.Item>
         </Descriptions>
       </Card>
-      <Alert
-        type="info"
-        showIcon
-        message="管理层激励与历年分红扩展"
-        description="现有面板已接入股份回购（stock_repurchases）、股息率（daily_basic）与资本开支纪律；高管变动与历年分红/再融资总额表将在 Phase 2 补齐。"
-      />
+
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={13}>
+          <Card size="small" title={`核心高管团队与薪酬持股 (${executives.length})`}>
+            {executives.length ? (
+              <Table<ExecutiveItem>
+                size="small"
+                rowKey={(r) => `${r.name}-${r.title}`}
+                pagination={{ pageSize: 8, hideOnSinglePage: true, size: "small" }}
+                dataSource={executives}
+                columns={[
+                  { title: "姓名", dataIndex: "name", width: 84, render: (v: string) => <strong>{v}</strong> },
+                  { title: "职务", dataIndex: "title", ellipsis: true },
+                  { title: "学历", dataIndex: "edu", width: 72, render: (v: string | null) => v ?? "--" },
+                  {
+                    title: "年薪(万)",
+                    dataIndex: "reward_wan",
+                    align: "right",
+                    width: 84,
+                    render: (v: number | null) => <span className="num">{fmtFixed(v, 1)}</span>,
+                  },
+                  {
+                    title: "持股(万股)",
+                    dataIndex: "hold_vol_wan",
+                    align: "right",
+                    width: 90,
+                    render: (v: number | null) => <span className="num">{fmtFixed(v, 2)}</span>,
+                  },
+                  {
+                    title: "状态",
+                    dataIndex: "end_date",
+                    width: 72,
+                    align: "center",
+                    render: (v: string | null) =>
+                      v ? <Tag style={{ marginInlineEnd: 0 }}>离任</Tag> : <Tag color="blue" style={{ marginInlineEnd: 0 }}>在任</Tag>,
+                  },
+                ]}
+              />
+            ) : (
+              <Empty description="暂无高管数据" />
+            )}
+          </Card>
+        </Col>
+        <Col xs={24} lg={11}>
+          <Card size="small" title={`历年分红送转记录 (${dividends.length})`}>
+            {dividends.length ? (
+              <Table<DividendItem>
+                size="small"
+                rowKey={(r) => `${r.end_date}-${r.div_proc}-${r.ann_date ?? ""}`}
+                pagination={{ pageSize: 8, hideOnSinglePage: true, size: "small" }}
+                dataSource={dividends}
+                columns={[
+                  { title: "报告期", dataIndex: "end_date", width: 92, render: (v: string) => <span className="num">{formatCnDate(v)}</span> },
+                  {
+                    title: "每股派息(税前)",
+                    dataIndex: "cash_div_tax",
+                    align: "right",
+                    width: 108,
+                    render: (v: number | null) => <strong className="num">{fmtFixed(v, 3, "元")}</strong>,
+                  },
+                  {
+                    title: "送转",
+                    dataIndex: "stk_div",
+                    align: "right",
+                    width: 68,
+                    render: (v: number | null) => <span className="num">{v && v > 0 ? fmtFixed(v, 2) : "--"}</span>,
+                  },
+                  {
+                    title: "除权日",
+                    dataIndex: "ex_date",
+                    width: 92,
+                    render: (v: string | null) => <span className="num">{v ? formatCnDate(v) : "--"}</span>,
+                  },
+                  {
+                    title: "进度",
+                    dataIndex: "div_proc",
+                    width: 72,
+                    render: (v: string) => (
+                      <Tag color={v === "实施" ? "success" : "processing"} style={{ marginInlineEnd: 0 }}>
+                        {v || "--"}
+                      </Tag>
+                    ),
+                  },
+                ]}
+              />
+            ) : (
+              <Empty description="暂无历史分红记录" />
+            )}
+          </Card>
+        </Col>
+      </Row>
+
+      <Card size="small" title={`近三年重要股东 / 高管增减持明细 (${holderTrades.length})`}>
+        {holderTrades.length ? (
+          <Table<HolderTradeItem>
+            size="small"
+            rowKey={(r) => `${r.ann_date}-${r.holder_name}-${r.in_de}`}
+            pagination={{ pageSize: 8, hideOnSinglePage: true, size: "small" }}
+            dataSource={holderTrades}
+            columns={[
+              { title: "公告日", dataIndex: "ann_date", width: 96, render: (v: string) => <span className="num">{formatCnDate(v)}</span> },
+              { title: "变动主体", dataIndex: "holder_name", ellipsis: true },
+              {
+                title: "身份",
+                dataIndex: "holder_type",
+                width: 84,
+                render: (v: string | null) => <Tag style={{ marginInlineEnd: 0 }}>{holderTypeLabel(v)}</Tag>,
+              },
+              {
+                title: "方向",
+                dataIndex: "in_de",
+                width: 68,
+                align: "center",
+                render: (v: string) => (
+                  <Tag color={v === "IN" ? "error" : "success"} style={{ marginInlineEnd: 0 }}>
+                    {v === "IN" ? "增持" : "减持"}
+                  </Tag>
+                ),
+              },
+              {
+                title: "变动(万股)",
+                dataIndex: "change_vol_wan",
+                align: "right",
+                width: 96,
+                render: (v: number | null) => <span className="num">{fmtFixed(v, 2)}</span>,
+              },
+              {
+                title: "占总股本",
+                dataIndex: "change_ratio",
+                align: "right",
+                width: 88,
+                render: (v: number | null) => <span className="num">{fmtFixed(v, 3, "%")}</span>,
+              },
+              {
+                title: "均价",
+                dataIndex: "avg_price",
+                align: "right",
+                width: 80,
+                render: (v: number | null) => <span className="num">{fmtFixed(v, 2)}</span>,
+              },
+            ]}
+          />
+        ) : (
+          <Empty description="近三年无重要股东/高管增减持披露" />
+        )}
+      </Card>
     </div>
   );
 }
 
-/** 8. 股东股权（自由流通、限售解禁排期、近90日大宗折价） */
+/** 8. 股东股权（质押警戒 + 股东户数筹码走势 + 十大股东 + 限售解禁） */
 export function EquitySection({ stock, analysis }: { stock: StockRecord; analysis?: CompanyAnalysis }) {
+  const { colors } = useTheme();
+  const [holderTab, setHolderTab] = useState<"top10" | "float10">("top10");
   const ev = analysis?.enterprise_value;
   const floats = analysis?.upcoming_floats ?? [];
+  const dossier = analysis?.dossier;
+  const pledge = dossier?.pledge_latest;
+  const holderNums = dossier?.holder_numbers ?? [];
+  const holdersList: TopHolderItem[] =
+    holderTab === "top10" ? (dossier?.top10_holders ?? []) : (dossier?.top10_floatholders ?? []);
+
+  const holderNumOption = useMemo(() => {
+    if (!holderNums.length) return null;
+    return {
+      tooltip: { trigger: "axis" as const },
+      grid: { left: 58, right: 20, top: 24, bottom: 28 },
+      xAxis: { type: "category" as const, data: holderNums.map((p) => formatCnDate(p.end_date)) },
+      yAxis: { type: "value" as const, scale: true, name: "户" },
+      series: [
+        {
+          name: "股东户数",
+          type: "line" as const,
+          smooth: true,
+          data: holderNums.map((p) => p.holder_num),
+          itemStyle: { color: colors.accent },
+          areaStyle: { opacity: 0.14 },
+        },
+      ],
+    };
+  }, [holderNums, colors.accent]);
+
+  const holderNumQoqPct =
+    holderNums.length >= 2 && holderNums[holderNums.length - 2].holder_num > 0
+      ? ((holderNums[holderNums.length - 1].holder_num - holderNums[holderNums.length - 2].holder_num) /
+          holderNums[holderNums.length - 2].holder_num) *
+        100
+      : null;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <Row gutter={[16, 16]}>
-        <Col xs={12} sm={6}>
+        <Col xs={12} sm={6} lg={4}>
           <Card size="small"><Statistic title="自由流通股占比" value={fmtFixed(ev?.free_float_pct, 1, "%")} /></Card>
         </Col>
-        <Col xs={12} sm={6}>
+        <Col xs={12} sm={6} lg={4}>
+          <Card size="small">
+            <Statistic
+              title="股权质押比例"
+              value={fmtFixed(pledge?.pledge_ratio, 2, "%")}
+              valueStyle={{
+                color:
+                  pledge?.pledge_ratio != null && pledge.pledge_ratio >= 30
+                    ? colors.up
+                    : pledge?.pledge_ratio != null && pledge.pledge_ratio >= 15
+                      ? "#d97706"
+                      : undefined,
+              }}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={6} lg={4}>
+          <Card size="small">
+            <Statistic
+              title="最新股东户数"
+              value={holderNums.length ? holderNums[holderNums.length - 1].holder_num.toLocaleString("zh-CN") : "--"}
+              suffix={
+                holderNumQoqPct != null ? (
+                  <span style={{ fontSize: 12, color: holderNumQoqPct < 0 ? colors.up : colors.down }}>
+                    {fmtSigned(holderNumQoqPct, 1, "%")}
+                  </span>
+                ) : undefined
+              }
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={6} lg={4}>
           <Card size="small"><Statistic title="未来90天解禁占比" value={fmtFixed(analysis?.upcoming_floats_90d_ratio, 2, "%")} /></Card>
         </Col>
-        <Col xs={12} sm={6}>
+        <Col xs={12} sm={6} lg={4}>
           <Card size="small"><Statistic title="近90日大宗成交额" value={fmtYi(analysis?.block_trade_90d_amount_yi, 2)} /></Card>
         </Col>
-        <Col xs={12} sm={6}>
+        <Col xs={12} sm={6} lg={4}>
           <Card size="small"><Statistic title="大宗加权折溢价" value={fmtSigned(analysis?.block_trade_90d_discount_pct, 2, "%")} /></Card>
         </Col>
       </Row>
+
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={10}>
+          <Card
+            size="small"
+            title="股东户数趋势（筹码集中度）"
+            extra={
+              holderNumQoqPct != null ? (
+                <Tag color={holderNumQoqPct < 0 ? "error" : "default"} style={{ marginInlineEnd: 0 }}>
+                  {holderNumQoqPct < 0 ? "环比趋于集中" : "环比趋于分散"} {fmtSigned(holderNumQoqPct, 1, "%")}
+                </Tag>
+              ) : null
+            }
+          >
+            {holderNumOption ? <EChart option={holderNumOption} height={260} /> : <Empty description="暂无股东户数历史" />}
+          </Card>
+        </Col>
+        <Col xs={24} lg={14}>
+          <Card
+            size="small"
+            title="前十大股东持股结构"
+            extra={
+              <Space size={8}>
+                {dossier?.top10_period && <Tag color="blue">{formatCnDate(dossier.top10_period)}</Tag>}
+                <Segmented
+                  size="small"
+                  value={holderTab}
+                  onChange={(v) => setHolderTab(v as "top10" | "float10")}
+                  options={[
+                    { label: "十大股东", value: "top10" },
+                    { label: "十大流通股东", value: "float10" },
+                  ]}
+                />
+              </Space>
+            }
+          >
+            {holdersList.length ? (
+              <Table<TopHolderItem>
+                size="small"
+                rowKey="holder_name"
+                pagination={false}
+                dataSource={holdersList}
+                columns={[
+                  { title: "股东名称", dataIndex: "holder_name", ellipsis: true },
+                  {
+                    title: "类型",
+                    dataIndex: "holder_type",
+                    width: 86,
+                    ellipsis: true,
+                    render: (v: string | null) => <Typography.Text type="secondary" style={{ fontSize: 12 }}>{v ?? "--"}</Typography.Text>,
+                  },
+                  {
+                    title: "持股(万股)",
+                    dataIndex: "hold_amount_wan",
+                    align: "right",
+                    width: 96,
+                    render: (v: number | null) => <span className="num">{fmtFixed(v, 2)}</span>,
+                  },
+                  {
+                    title: "占比",
+                    dataIndex: "hold_ratio",
+                    align: "right",
+                    width: 72,
+                    render: (v: number | null) => <strong className="num">{fmtFixed(v, 2, "%")}</strong>,
+                  },
+                  {
+                    title: "较上期(万股)",
+                    dataIndex: "hold_change_wan",
+                    align: "right",
+                    width: 102,
+                    render: (v: number | null) =>
+                      v == null ? (
+                        "--"
+                      ) : v === 0 ? (
+                        <Typography.Text type="secondary">不变</Typography.Text>
+                      ) : (
+                        <span className="num" style={{ color: v > 0 ? colors.up : colors.down }}>
+                          {fmtSigned(v, 2)}
+                        </span>
+                      ),
+                  },
+                ]}
+              />
+            ) : (
+              <Empty description="暂无前十大股东数据" />
+            )}
+          </Card>
+        </Col>
+      </Row>
+
       <Card size="small" title={`未来 180 天限售解禁排期 · ${stock.name}`}>
         {floats.length ? (
           <Table<UpcomingFloatItem>
@@ -360,7 +811,7 @@ export function EquitySection({ stock, analysis }: { stock: StockRecord; analysi
   );
 }
 
-/** 9. 事件驱动（未来解禁催化 + 历史事件全表 + 股性筹码） */
+/** 9. 事件驱动（业绩预告/快报 + 未来解禁催化 + 历史事件全表 + 股性筹码） */
 export function EventsSection({
   analysis,
   character,
@@ -376,6 +827,15 @@ export function EventsSection({
   onEventKindChange: (k: EventTab) => void;
   onSelectDate: (date: string) => void;
 }) {
+  const earningsEvents = analysis?.dossier?.earnings_events ?? [];
+
+  const eventTagColor = (t: string | null) => {
+    if (!t) return "default";
+    if (t.includes("增") || t.includes("扭亏") || t.includes("盈")) return "error";
+    if (t.includes("减") || t.includes("亏")) return "success";
+    return "blue";
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {analysis && (analysis.upcoming_floats.length > 0 || analysis.block_trade_90d_count > 0) && (
@@ -387,6 +847,67 @@ export function EventsSection({
           </Space>
         </Card>
       )}
+
+      <Card size="small" title={`业绩预告与业绩快报 (${earningsEvents.length})`}>
+        {earningsEvents.length ? (
+          <Table<EarningsEventItem>
+            size="small"
+            rowKey={(r) => `${r.event_kind}-${r.end_date}-${r.ann_date}`}
+            pagination={{ pageSize: 6, hideOnSinglePage: true, size: "small" }}
+            dataSource={earningsEvents}
+            columns={[
+              { title: "公告日", dataIndex: "ann_date", width: 96, render: (v: string) => <span className="num">{formatCnDate(v)}</span> },
+              { title: "报告期", dataIndex: "end_date", width: 96, render: (v: string) => <span className="num">{formatCnDate(v)}</span> },
+              {
+                title: "类型",
+                dataIndex: "event_type",
+                width: 96,
+                render: (v: string | null, r) => (
+                  <Tag color={eventTagColor(v)} style={{ marginInlineEnd: 0 }}>
+                    {v ?? (r.event_kind === "express" ? "业绩快报" : "业绩预告")}
+                  </Tag>
+                ),
+              },
+              {
+                title: "预计净利(亿)",
+                key: "np",
+                align: "right",
+                width: 130,
+                render: (_, r) =>
+                  r.net_profit_min_yi != null ? (
+                    <span className="num">
+                      {r.net_profit_max_yi != null && r.net_profit_max_yi !== r.net_profit_min_yi
+                        ? `${fmtFixed(r.net_profit_min_yi, 2)} ~ ${fmtFixed(r.net_profit_max_yi, 2)}`
+                        : fmtYi(r.net_profit_min_yi, 2)}
+                    </span>
+                  ) : (
+                    "--"
+                  ),
+              },
+              {
+                title: "同比变动",
+                key: "yoy",
+                align: "right",
+                width: 120,
+                render: (_, r) =>
+                  r.p_change_min != null ? (
+                    <span className="num">
+                      {r.p_change_max != null && r.p_change_max !== r.p_change_min
+                        ? `${fmtSigned(r.p_change_min, 1, "%")} ~ ${fmtSigned(r.p_change_max, 1, "%")}`
+                        : fmtSigned(r.p_change_min, 1, "%")}
+                    </span>
+                  ) : (
+                    "--"
+                  ),
+              },
+              { title: "业绩摘要", dataIndex: "summary", ellipsis: true, render: (v: string | null) => v ?? "--" },
+            ]}
+          />
+        ) : (
+          <Empty description="暂无业绩预告或快报披露" />
+        )}
+      </Card>
+
       <CharacterFacts stats={character} />
       <RelatedEvents events={events} kind={eventKind} onKindChange={onEventKindChange} onSelectDate={onSelectDate} />
     </div>

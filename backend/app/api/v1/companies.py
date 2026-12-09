@@ -59,6 +59,14 @@ async def get_company_analysis(symbol: str, db: DbDep, cache: CacheDep) -> sc.Co
         raise HTTPException(404, str(exc)) from exc
 
 
+@router.post("/{symbol}/sync-dossier")
+async def sync_company_dossier(symbol: str, db: DbDep, cache: CacheDep) -> dict[str, object]:
+    try:
+        return await cs.sync_company_dossier_now(db, cache, symbol)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @router.get("/{symbol}/statements", response_model=sc.CompanyStatementsMatrixOut)
 async def get_company_statements(
     symbol: str,

@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, useSearchParams, Link } from "react-router-dom";
-import { Result, Button, Divider, Row, Col, Spin, Breadcrumb, Tabs, Grid, Badge } from "antd";
+import { Result, Button, Divider, Row, Col, Spin, Breadcrumb, Tabs, Grid, Badge, Tag } from "antd";
 import type { BreadcrumbProps } from "antd";
+import { SyncOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import {
   StockHeader, StockTagRow, FundamentalCards, RelatedEvents,
@@ -104,12 +105,24 @@ export default function StockDetailPage() {
   const percentile = usePeTtmPercentile(stock?.exchange, normalizedSymbol);
   const character = useCharacterStats(normalizedSymbol);
 
+  const swrPollCountRef = useRef(0);
+  useEffect(() => {
+    swrPollCountRef.current = 0;
+  }, [normalizedSymbol]);
+
   const analysisQuery = useQuery({
     queryKey: ["company-analysis", normalizedSymbol],
     queryFn: () => fetchCompanyAnalysis(normalizedSymbol ?? ""),
     enabled: Boolean(stock?.symbol),
     staleTime: 60_000,
     retry: false,
+    refetchInterval: (query) => {
+      if (query.state.data?.dossier?.status === "syncing" && swrPollCountRef.current < 10) {
+        swrPollCountRef.current += 1;
+        return 2500;
+      }
+      return false;
+    },
   });
 
   const [eventKind, setEventKind] = useState<EventTab>("announcements");
@@ -171,11 +184,18 @@ export default function StockDetailPage() {
     <div>
       <div className="company-breadcrumb-bar">
         <Breadcrumb items={buildBreadcrumbItems(stock)} />
-        {swFullChainText && (
-          <span className="company-breadcrumb-chain" title="申万三级行业分类">
-            {swFullChainText}
-          </span>
-        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+          {analysis?.dossier?.status === "syncing" && (
+            <Tag icon={<SyncOutlined spin />} color="processing" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+              深度档案同步中
+            </Tag>
+          )}
+          {swFullChainText && (
+            <span className="company-breadcrumb-chain" title="申万三级行业分类">
+              {swFullChainText}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="company-hero-card">

@@ -1,4 +1,4 @@
-import { apiGet } from "./client";
+import { apiGet, apiPost } from "./client";
 import type { Exchange, SwChainNode } from "@/shared/types";
 
 export type RedFlagLevel = "high" | "medium" | "pass";
@@ -127,6 +127,116 @@ export interface UpcomingFloatItem {
   share_type: string | null;
 }
 
+export interface MainBusinessItem {
+  bz_item: string;
+  bz_sales_yi: number | null;
+  bz_profit_yi: number | null;
+  bz_cost_yi: number | null;
+  revenue_share_pct: number | null;
+  gross_margin_pct: number | null;
+}
+
+export interface ExecutiveItem {
+  name: string;
+  title: string;
+  lev: string | null;
+  gender: string | null;
+  edu: string | null;
+  begin_date: string | null;
+  end_date: string | null;
+  reward_wan: number | null;
+  hold_vol_wan: number | null;
+}
+
+export interface DividendItem {
+  end_date: string;
+  ann_date: string | null;
+  div_proc: string;
+  cash_div_tax: number | null;
+  cash_div: number | null;
+  stk_div: number | null;
+  ex_date: string | null;
+  pay_date: string | null;
+}
+
+export interface TopHolderItem {
+  holder_name: string;
+  holder_type: string | null;
+  hold_amount_wan: number | null;
+  hold_ratio: number | null;
+  hold_float_ratio: number | null;
+  hold_change_wan: number | null;
+}
+
+export interface HolderNumberPoint {
+  end_date: string;
+  holder_num: number;
+}
+
+export interface HolderTradeItem {
+  ann_date: string;
+  holder_name: string;
+  holder_type: string | null;
+  in_de: string;
+  change_vol_wan: number | null;
+  change_ratio: number | null;
+  after_ratio: number | null;
+  avg_price: number | null;
+}
+
+export interface PledgeStatItem {
+  end_date: string;
+  pledge_count: number | null;
+  unrest_pledge_wan: number | null;
+  rest_pledge_wan: number | null;
+  total_share_wan: number | null;
+  pledge_ratio: number | null;
+}
+
+export interface AuditOpinionItem {
+  end_date: string;
+  ann_date: string | null;
+  audit_result: string;
+  audit_fees_wan: number | null;
+  audit_agency: string | null;
+  audit_sign: string | null;
+}
+
+export interface EarningsEventItem {
+  event_kind: string;
+  end_date: string;
+  ann_date: string;
+  event_type: string | null;
+  p_change_min: number | null;
+  p_change_max: number | null;
+  net_profit_min_yi: number | null;
+  net_profit_max_yi: number | null;
+  revenue_yi: number | null;
+  eps: number | null;
+  summary: string | null;
+}
+
+export interface CompanyDossier {
+  synced_at: string | null;
+  status: string | null;
+  goodwill_yi: number | null;
+  goodwill_period: string | null;
+  main_business_period: string | null;
+  main_business_products: MainBusinessItem[];
+  main_business_regions: MainBusinessItem[];
+  executives: ExecutiveItem[];
+  dividends: DividendItem[];
+  holder_trades: HolderTradeItem[];
+  top10_period: string | null;
+  top10_holders: TopHolderItem[];
+  top10_floatholders: TopHolderItem[];
+  holder_numbers: HolderNumberPoint[];
+  pledge_latest: PledgeStatItem | null;
+  pledge_history: PledgeStatItem[];
+  audits: AuditOpinionItem[];
+  earnings_events: EarningsEventItem[];
+}
+
 export interface CompanyAnalysis {
   exchange: Exchange;
   symbol: string;
@@ -154,6 +264,7 @@ export interface CompanyAnalysis {
   block_trade_90d_discount_pct: number | null;
   repurchase_5y_yi: number | null;
   revision_periods: string[];
+  dossier?: CompanyDossier;
 }
 
 export interface StatementPeriodCol {
@@ -234,6 +345,9 @@ export interface ReportRevisionItem {
 
 export const fetchCompanyAnalysis = (symbol: string): Promise<CompanyAnalysis> =>
   apiGet<CompanyAnalysis>(`/api/v1/companies/${symbol}/analysis`);
+
+export const syncCompanyDossier = (symbol: string): Promise<Record<string, unknown>> =>
+  apiPost<Record<string, unknown>>(`/api/v1/companies/${symbol}/sync-dossier`);
 
 export const fetchCompanyStatements = (
   symbol: string,

@@ -9,6 +9,7 @@ from datetime import date
 from typing import Any
 
 from app.schemas.company import (
+    AuditOpinionItemOut,
     BusinessProfileOut,
     DupontPointOut,
     EarningsQualityOut,
@@ -36,8 +37,10 @@ def count_screener_red_flags(
     ocf_to_net_profit: float | None,
     debt_to_asset: float | None,
     upcoming_float_90d_ratio: float | None,
+    pledge_ratio_pct: float | None = None,
+    has_non_std_audit: bool = False,
 ) -> tuple[int, int]:
-    """Screener-level (high, medium) red-flag counts with financial-sector exemption."""
+    """Screener-level (high, medium) red-flag counts aligned with Phase 2 dossier rules."""
     high_cnt, med_cnt = 0, 0
     if not is_financial:
         if ocf_to_net_profit is not None and ocf_to_net_profit < 0.5:
@@ -53,6 +56,13 @@ def count_screener_red_flags(
         high_cnt += 1
     elif uf >= 1.5:
         med_cnt += 1
+    if pledge_ratio_pct is not None:
+        if pledge_ratio_pct >= 30.0:
+            high_cnt += 1
+        elif pledge_ratio_pct >= 15.0:
+            med_cnt += 1
+    if has_non_std_audit:
+        high_cnt += 1
     return high_cnt, med_cnt
 
 
@@ -431,6 +441,9 @@ def evaluate_red_flags(
     block_trade_90d_discount_pct: float | None,
     block_trade_90d_amount_yi: float | None,
     is_financial: bool = False,
+    pledge_ratio_pct: float | None = None,
+    audits: Sequence[AuditOpinionItemOut] = (),
+    goodwill_yi: float | None = None,
 ) -> list[RedFlagItemOut]:
     """Evaluate forensic accounting & trading microstructure red flags."""
     flags: list[RedFlagItemOut] = []
@@ -641,6 +654,89 @@ def evaluate_red_flags(
                 source="block_trades (90d vs close)",
             )
         )
+
+    # 9. Equity pledge ratio (Phase 2: pledge_stat)
+    if pledge_ratio_pct is not None:
+        plvl = (
+            "high" if pledge_ratio_pct >= 30.0 else "medium" if pledge_ratio_pct >= 15.0 else "pass"
+        )
+        flags.append(
+            RedFlagItemOut(
+                key="equity_pledge",
+                group="交易治理",
+                level=plvl,
+                title="股权质押比例",
+                value_text=f"{pledge_ratio_pct:.2f}%",
+                threshold_text="警戒 ≥ 15% · 高危 ≥ 30%",
+                detail=(
+                    "总股本质押比例偏高，股价大幅波动时存在强平或控制权转移风险"
+                    if plvl != "pass"
+                    else "公司股权质押比例处于较低安全区间"
+                ),
+                source="company_pledge_stats (TuShare pledge_stat)",
+            )
+        )
+
+    # 10. Financial audit opinion (Phase 2: fina_audit)
+    if audits:
+        recent_3 = list(audits[:3])
+        non_std = [a for a in recent_3 if "标准无保留" not in a.audit_result]
+        agency_changed = (
+            len(recent_3) >= 2
+            and recent_3[0].audit_agency
+            and recent_3[1].audit_agency
+            and recent_3[0].audit_agency != recent_3[1].audit_agency
+        )
+        alvl = "high" if non_std else "medium" if agency_changed else "pass"
+        latest_a = recent_3[0]
+        flags.append(
+            RedFlagItemOut(
+                key="audit_opinion",
+                group="财务法务",
+                level=alvl,
+                title="财务审计意见与事务所变更",
+                value_text=latest_a.audit_result,
+                threshold_text="非标准无保留即高危 · 换所提示复核",
+                detail=(
+                    f"近 3 期存在非标审计意见（{non_std[0].end_date.isoformat()}："
+                    f"{non_std[0].audit_result}）"
+                    if non_std
+                    else (
+                        f"最新年度审计机构由「{recent_3[1].audit_agency}」变更为"
+                        f"「{latest_a.audit_agency}」，建议核查换所原因"
+                        if agency_changed
+                        else f"连续标准无保留意见（审计机构：{latest_a.audit_agency or '--'}）"
+                    )
+                ),
+                source="company_audit_opinions (TuShare fina_audit)",
+            )
+        )
+
+    # 11. Goodwill impairment risk (Phase 2: balancesheet goodwill)
+    if goodwill_yi is not None and not is_financial:
+        eq_raw = latest_bal.get("total_hldr_eqy_exc_min_int") or latest_bal.get(
+            "total_hldr_eqy_inc_min_int"
+        )
+        eq_yi = eq_raw / _YI if eq_raw is not None else None
+        if eq_yi is not None and eq_yi > 0:
+            gw_pct = (goodwill_yi / eq_yi) * 100.0
+            glvl = "high" if gw_pct >= 30.0 else "medium" if gw_pct >= 15.0 else "pass"
+            flags.append(
+                RedFlagItemOut(
+                    key="goodwill_ratio",
+                    group="财务法务",
+                    level=glvl,
+                    title="商誉占归母净资产比",
+                    value_text=f"{gw_pct:.1f}%（商誉 {goodwill_yi:.2f}亿）",
+                    threshold_text="警戒 ≥ 15% · 高危 ≥ 30%",
+                    detail=(
+                        "商誉占净资产比重较高，若并购标的业绩不及预期将面临大额减值冲击"
+                        if glvl != "pass"
+                        else "账面商誉规模可控，减值拖累风险较低"
+                    ),
+                    source="company_dossier_sync_state: goodwill / equity",
+                )
+            )
 
     order = {"high": 0, "medium": 1, "pass": 2}
     flags.sort(key=lambda item: order[item.level])

@@ -136,6 +136,116 @@ class UpcomingFloatOut(BaseModel):
     share_type: str | None = None
 
 
+class MainBusinessItemOut(BaseModel):
+    bz_item: str
+    bz_sales_yi: float | None = None
+    bz_profit_yi: float | None = None
+    bz_cost_yi: float | None = None
+    revenue_share_pct: float | None = None
+    gross_margin_pct: float | None = None
+
+
+class ExecutiveItemOut(BaseModel):
+    name: str
+    title: str
+    lev: str | None = None
+    gender: str | None = None
+    edu: str | None = None
+    begin_date: date | None = None
+    end_date: date | None = None
+    reward_wan: float | None = None
+    hold_vol_wan: float | None = None
+
+
+class DividendItemOut(BaseModel):
+    end_date: date
+    ann_date: date | None = None
+    div_proc: str
+    cash_div_tax: float | None = None
+    cash_div: float | None = None
+    stk_div: float | None = None
+    ex_date: date | None = None
+    pay_date: date | None = None
+
+
+class TopHolderItemOut(BaseModel):
+    holder_name: str
+    holder_type: str | None = None
+    hold_amount_wan: float | None = None
+    hold_ratio: float | None = None
+    hold_float_ratio: float | None = None
+    hold_change_wan: float | None = None
+
+
+class HolderNumberPointOut(BaseModel):
+    end_date: date
+    holder_num: int
+
+
+class HolderTradeItemOut(BaseModel):
+    ann_date: date
+    holder_name: str
+    holder_type: str | None = None
+    in_de: str
+    change_vol_wan: float | None = None
+    change_ratio: float | None = None
+    after_ratio: float | None = None
+    avg_price: float | None = None
+
+
+class PledgeStatItemOut(BaseModel):
+    end_date: date
+    pledge_count: int | None = None
+    unrest_pledge_wan: float | None = None
+    rest_pledge_wan: float | None = None
+    total_share_wan: float | None = None
+    pledge_ratio: float | None = None
+
+
+class AuditOpinionItemOut(BaseModel):
+    end_date: date
+    ann_date: date | None = None
+    audit_result: str
+    audit_fees_wan: float | None = None
+    audit_agency: str | None = None
+    audit_sign: str | None = None
+
+
+class EarningsEventItemOut(BaseModel):
+    event_kind: str
+    end_date: date
+    ann_date: date
+    event_type: str | None = None
+    p_change_min: float | None = None
+    p_change_max: float | None = None
+    net_profit_min_yi: float | None = None
+    net_profit_max_yi: float | None = None
+    revenue_yi: float | None = None
+    eps: float | None = None
+    summary: str | None = None
+
+
+class CompanyDossierOut(BaseModel):
+    synced_at: datetime | None = None
+    status: str | None = None
+    goodwill_yi: float | None = None
+    goodwill_period: date | None = None
+    main_business_period: date | None = None
+    main_business_products: list[MainBusinessItemOut] = Field(default_factory=list)
+    main_business_regions: list[MainBusinessItemOut] = Field(default_factory=list)
+    executives: list[ExecutiveItemOut] = Field(default_factory=list)
+    dividends: list[DividendItemOut] = Field(default_factory=list)
+    holder_trades: list[HolderTradeItemOut] = Field(default_factory=list)
+    top10_period: date | None = None
+    top10_holders: list[TopHolderItemOut] = Field(default_factory=list)
+    top10_floatholders: list[TopHolderItemOut] = Field(default_factory=list)
+    holder_numbers: list[HolderNumberPointOut] = Field(default_factory=list)
+    pledge_latest: PledgeStatItemOut | None = None
+    pledge_history: list[PledgeStatItemOut] = Field(default_factory=list)
+    audits: list[AuditOpinionItemOut] = Field(default_factory=list)
+    earnings_events: list[EarningsEventItemOut] = Field(default_factory=list)
+
+
 class CompanyAnalysisOut(BaseModel):
     exchange: str
     symbol: str
@@ -163,6 +273,7 @@ class CompanyAnalysisOut(BaseModel):
     block_trade_90d_discount_pct: float | None = None
     repurchase_5y_yi: float | None = None
     revision_periods: list[date] = Field(default_factory=list)
+    dossier: CompanyDossierOut = Field(default_factory=CompanyDossierOut)
 
 
 class StatementPeriodColOut(BaseModel):
