@@ -101,7 +101,7 @@ frontend/src/
 | `/macro` | page（占位） | `pages/macro`（`MacroPage`） | 待定（当前无门禁） | 宏观分析；占位 |
 | `/sentiment` | page | `pages/sentiment`（`SentimentPage`） | `research:read` | 情绪分析的深度读出台（S1.8–S1.13）：综合指数 hero（读新端点 `/api/v1/market/sentiment/composite`，明示「N/11 条腿 + 生效权重」）+ hero 下方近一年走势折线（`CompositeTrendChart`，读 `/api/v1/metrics/series`，NULL 日留断点不插值）+ 9 个模块面板（唯一模块表 `features/sentiment/moduleTable.ts` + 唯一渲染器 `SentimentModulePanel`）；⑧ 散户舆情与 ⑩ 情绪预警与预判按 spec 就地说明未落地。**权限**：IA §1 原列「待定」，该表「分区」列本就写「研究（只读）」，且本页消费受保护的 `/api/v1/metrics/*`（**实测匿名 401、普通交易员 403**）⇒ 取与同为研究层的 `/industry` **同一** `research:read`。曾试过只标 `requiresAuth`，结果是普通登录用户能进页面却读不到任何模块数据（只剩一张"读面未取到"的空表），故改为此值 |
 | `/valuegraph` | page（占位） | `pages/valuegraph`（`ValueGraphPage`） | 待定（当前无门禁） | 价值网图谱；占位 |
-| `/strategy` | page（占位） | `pages/strategy`（`StrategyPage`） | 待定（当前无门禁） | 策略引擎；占位 |
+| `/strategy` | page | `pages/strategy`（`StrategyPage`） | 公开（写入类接口受登录态保护） | 策略引擎 V2 极简工作台（策略规则漏斗手风琴 / 今日调仓与证据链抽屉 / PIT 样本内外回测与风控归因） |
 | `/risk` | page（占位） | `pages/risk`（`RiskPage`） | 待定（当前无门禁） | 风险管理；占位 |
 | `/trade` | page（占位） | `pages/trade`（`TradePage`） | 待定（当前无门禁） | 交易执行；占位 |
 | `/search` | page（占位） | `pages/search`（`SearchPage`） | 待定（当前无门禁） | 顶栏全局搜索目标页（`?q=`）；占位，非 redirect |

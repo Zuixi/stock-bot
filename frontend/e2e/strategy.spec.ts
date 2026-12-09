@@ -339,7 +339,7 @@ test.describe("/strategy 策略引擎工作台", () => {
 
     const funnel = page.getByTestId("strategy-funnel-strip");
     await expect(funnel).toBeVisible();
-    await expect(funnel).toContainText("5200");
+    await expect(funnel).toContainText("5,200");
     await expect(funnel).toContainText("8");
 
     const step0 = page.getByTestId("strategy-step-0");
@@ -348,33 +348,26 @@ test.describe("/strategy 策略引擎工作台", () => {
     await expect(step0).toBeVisible();
     await expect(step1).toBeVisible();
     await expect(step2).toBeVisible();
+    await expect(step0).toHaveAttribute("aria-expanded", "true");
 
     // Switch single-open accordion from step 01 -> step 02 -> step 03
-    const step1Header = step1.locator(".ant-collapse-header");
-    await (await step1Header.count() ? step1Header : step1).click();
-    await expect(step1.locator(".ant-collapse-content-active")).toBeVisible();
-    await expect(step0.locator(".ant-collapse-content-active")).toHaveCount(0);
+    await step1.click();
+    await expect(step1).toHaveAttribute("aria-expanded", "true");
+    await expect(step0).toHaveAttribute("aria-expanded", "false");
 
-    const step2Header = step2.locator(".ant-collapse-header");
-    await (await step2Header.count() ? step2Header : step2).click();
-    await expect(step2.locator(".ant-collapse-content-active")).toBeVisible();
-    await expect(step1.locator(".ant-collapse-content-active")).toHaveCount(0);
+    await step2.click();
+    await expect(step2).toHaveAttribute("aria-expanded", "true");
+    await expect(step1).toHaveAttribute("aria-expanded", "false");
 
-    // Re-open step 01 and toggle a rule switch/checkbox to verify live re-evaluation
-    const step0Header = step0.locator(".ant-collapse-header");
-    await (await step0Header.count() ? step0Header : step0).click();
-    await expect(step0.locator(".ant-collapse-content-active")).toBeVisible();
+    // Re-open step 01 and toggle a rule switch to verify live re-evaluation
+    await step0.click();
+    await expect(step0).toHaveAttribute("aria-expanded", "true");
 
     const beforeCalls = mocks.getEvaluateCalls();
     const evalResponse = page.waitForResponse(
       (res) => res.url().includes("/api/v1/strategies/evaluate") && res.request().method() === "POST"
     );
-    const toggleControl = step0.getByRole("switch").first();
-    if (await toggleControl.count()) {
-      await toggleControl.click();
-    } else {
-      await step0.locator("input[type='checkbox']").first().click();
-    }
+    await page.locator(".strategy-step__body").getByRole("switch").first().click();
     await evalResponse;
     expect(mocks.getEvaluateCalls()).toBeGreaterThan(beforeCalls);
   });
@@ -392,7 +385,7 @@ test.describe("/strategy 策略引擎工作台", () => {
 
     // Regime budget line visible on today signals tab
     await expect(page.getByText(/修复/).first()).toBeVisible();
-    await expect(page.getByText(/80%/).first()).toBeVisible();
+    await expect(page.getByText(/80\.0%/).first()).toBeVisible();
 
     // Click row to open Evidence Drawer showing PIT basis & invalidation
     await signalsTable.getByText("贵州茅台").click();

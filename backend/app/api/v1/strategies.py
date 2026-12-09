@@ -48,9 +48,7 @@ async def update_strategy(
 
 
 @router.delete("/{strategy_id}", response_model=dict)
-async def delete_strategy(
-    strategy_id: str, db: DbDep, user: CurrentUserDep
-) -> dict[str, object]:
+async def delete_strategy(strategy_id: str, db: DbDep, user: CurrentUserDep) -> dict[str, object]:
     assert user.user_id is not None
     try:
         return await svc.delete_strategy(db, user.user_id, strategy_id)

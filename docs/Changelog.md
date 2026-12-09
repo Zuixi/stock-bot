@@ -1,3 +1,8 @@
+## 2026-12-09 - feat(strategy): 落地投行级策略引擎 `/strategy` 与 `/api/v1/strategies`
+
+- 后端新增 `user_strategies` 表与迁移（`e3f4a5b6c7d8`）、纯函数量化引擎 [`strategy_engine.py`](../backend/app/services/strategy_engine.py)（3 套内置策略模板、5 段选股漏斗、4 种配权模式、PIT 证据链、样本内外组合回测/参数高原/60 日相关性/审计清单）、异步读面 [`strategy_service.py`](../backend/app/services/strategy_service.py) 与 `/api/v1/strategies` 接口，附单测与 API 测试。
+- 前端落地极简呼吸感 V2 策略工作台 [`StrategyWorkbench.tsx`](../frontend/src/features/strategy/components/StrategyWorkbench.tsx)（横向纯数字漏斗条 + 单步手风琴规则 + 今日调仓清单与右侧证据链抽屉 + ECharts 净值/水下回撤与 4 视角诊断），摘除 `/strategy` 占位并接入自选与决策日志「记一笔」闭环。
+
 ## 2026-12-09 - fix(backend): 修复研报批量 upsert 缺列编译错与 job 告警 Redis 降级绕过
 
 - [`universe_ingest.py`](../backend/app/services/universe_ingest.py) 的 `content_metric_row` 始终显式携带 `value_text` 键，消除 SQLAlchemy 批量 `pg_insert` 因行键不一致报 `CompileError`；[`job_alert_service.py`](../backend/app/services/job_alert_service.py) 的 `list_job_failures` 统一经本模块 `get_redis_pool()` 获取客户端后再调用 `read_redis_json_hash`，恢复 Redis 不可用时的降级隔离。

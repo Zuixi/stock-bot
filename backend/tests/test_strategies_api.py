@@ -169,9 +169,7 @@ async def test_strategy_crud_auth_and_owner_isolation(
                 json={"name": "test", "config": StrategyConfig().model_dump()},
             )
         ).status_code == 401
-        assert (
-            await client.patch("/api/v1/strategies/42", json={"name": "x"})
-        ).status_code == 401
+        assert (await client.patch("/api/v1/strategies/42", json={"name": "x"})).status_code == 401
         assert (await client.delete("/api/v1/strategies/42")).status_code == 401
 
         # Create -> 201

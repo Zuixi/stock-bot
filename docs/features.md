@@ -64,6 +64,7 @@
 | 指标注册表 | `metric_key → {名称,单位,频率,源优先级,层级,参考区间,口径版本}` 由后端下发驱动前端渲染；未登记 `metric_key` 一律拒绝（404） | `backend/app/services/`（industry registry）· `/api/v1/industries` · `/api/v1/metrics` |
 | 统一指标读面 | 行业/情绪/宏观/策略因子共用 `industry_metrics` 单表，`scope_key`（DB 列名仍为 `industry_key`）区分 scope；每指标最新值 + 窗口内序列，均带 `source / as_of / freq / caliber_version` 四徽章，其中 `as_of_source` 标注 PIT 实际可得日是否回退（`published_at` \| `period`）；**缺数可见**：`value=null` 的点另带 `missing_reason`（缺数原因码）与 `coverage`（该行覆盖率，取 `extra` 里 `coverage`/`weight_coverage`/`member_coverage` 之首），前端据此区分「源侧滞后」与「真缺数」（Ruling 61） | `/api/v1/metrics/latest` · `/api/v1/metrics/series` · `frontend/src/features/industry-research/components/MetricBadge.tsx` |
 | 规则引擎与信号 | 周期阶段判定、参考区间随政策生效日切换、信号可回测可审计 | `/api/v1/industries` · `backend/tests/benchmarks/test_rule_engine_bench.py` |
+| 策略引擎 | 机构级投研策略工作台（路由 `/strategy`）：3 套内置模板（GARP 质量成长 / 周期景气反转 / A股情绪冰点均值回归）+ 用户自定义策略 CRUD（`user_strategies`）；实时 5 段选股漏斗（排雷/流动性/因子/上限）、五态市场状态仓位闸门、4 种配权模式、PIT 证据链滑出抽屉（直连自选与决策日志「记一笔」）、以及 IS/OOS 组合回测与月度收益/参数高原/行业相关性/PIT 审计诊断 | `frontend/src/pages/strategy` · `frontend/src/features/strategy` · `/api/v1/strategies` · `backend/app/services/strategy_engine.py` · `backend/app/services/strategy_service.py` |
 
 ## 数据管道与运维
 

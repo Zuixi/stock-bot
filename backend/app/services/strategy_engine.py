@@ -103,8 +103,7 @@ STRATEGY_TEMPLATES: list[StrategyItemOut] = [
         id="tpl:sentiment_reversion",
         name="A股情绪冰点 · 均值回归",
         description=(
-            "严选高流动性标的（日均成交≥1.2亿），市场冰点逆势提升仓位上限，"
-            "严格执行 8% 止损。"
+            "严选高流动性标的（日均成交≥1.2亿），市场冰点逆势提升仓位上限，严格执行 8% 止损。"
         ),
         style_tag=TEMPLATE_STYLE_TAGS["sentiment_reversion"],
         is_template=True,
@@ -387,9 +386,7 @@ def _pick_diversified(
     return picked
 
 
-def _raw_weights(
-    picked: Sequence[_ScoredCandidate], mode: str
-) -> list[float]:
+def _raw_weights(picked: Sequence[_ScoredCandidate], mode: str) -> list[float]:
     n = len(picked)
     if n == 0:
         return []
@@ -417,9 +414,7 @@ def _raw_weights(
         ind = c.row.sw_l1 or "未分类"
         ind_totals[ind] = ind_totals.get(ind, 0.0) + max(1.0, c.score)
     n_ind = max(1, len(ind_totals))
-    return [
-        (max(1.0, c.score) / ind_totals[c.row.sw_l1 or "未分类"]) / n_ind for c in picked
-    ]
+    return [(max(1.0, c.score) / ind_totals[c.row.sw_l1 or "未分类"]) / n_ind for c in picked]
 
 
 def _project_weights(
@@ -459,9 +454,7 @@ def _project_weights(
         if rem <= 1e-6:
             break
         unlocked = [
-            i
-            for i in range(n)
-            if w[i] < max_single - 1e-7 and ind_sum[inds[i]] < max_ind - 1e-7
+            i for i in range(n) if w[i] < max_single - 1e-7 and ind_sum[inds[i]] < max_ind - 1e-7
         ]
         if not unlocked:
             break
@@ -489,9 +482,7 @@ def _allocate_weights(
         scored, reg.max_holdings, reg.max_industry_weight, reg.max_single_weight
     )
     raw = _raw_weights(picked, reg.weighting_mode)
-    weights = _project_weights(
-        picked, raw, max_pos, reg.max_single_weight, reg.max_industry_weight
-    )
+    weights = _project_weights(picked, raw, max_pos, reg.max_single_weight, reg.max_industry_weight)
     active = [(c, w) for c, w in zip(picked, weights) if w > 1e-5]
     return [c for c, _ in active], [w for _, w in active], max_pos
 
@@ -555,8 +546,7 @@ def _build_reason_and_basis(
     pe_txt = f"{r.pe_ttm:.1f}" if r.pe_ttm is not None else "--"
     ind_txt = r.sw_l1 or "全市场"
     reason = (
-        f"{ind_txt} · ROE {roe_txt} / PE(TTM) {pe_txt} · "
-        f"综合评分 {c.score:.1f}（{c.confidence}级）"
+        f"{ind_txt} · ROE {roe_txt} / PE(TTM) {pe_txt} · 综合评分 {c.score:.1f}（{c.confidence}级）"
     )
 
     inv_parts = [f"触发 -{config.regime.stop_loss_pct:.0f}% 止损线退出"]
@@ -702,8 +692,7 @@ def evaluate_snapshot(
 
     # Round weights while keeping caps and sum <= max_pos_pct
     weight_pcts = [
-        min(round(config.regime.max_single_weight * 100.0, 2), round(w * 100.0, 2))
-        for w in weights
+        min(round(config.regime.max_single_weight * 100.0, 2), round(w * 100.0, 2)) for w in weights
     ]
     allocated_pct = round(sum(weight_pcts), 2)
     if allocated_pct > max_pos_pct and weight_pcts:
@@ -917,9 +906,7 @@ def _simulate_nav_series(
 
             _, _, after_fac = _filter_funnel(tradable, config, d)
             scored = _score_candidates(after_fac, config)
-            picked, weights, _ = _allocate_weights(
-                scored, config, regime_by_date.get(d, "中性")
-            )
+            picked, weights, _ = _allocate_weights(scored, config, regime_by_date.get(d, "中性"))
             target = {c.row.symbol: w for c, w in zip(picked, weights)}
 
             buy_turn = 0.0
@@ -969,9 +956,7 @@ def _compute_slice_metrics(
     mean_r = sum(rets) / len(rets)
     var_r = sum((r - mean_r) ** 2 for r in rets) / len(rets)
     sharpe = (
-        (mean_r / math.sqrt(var_r)) * math.sqrt(_TRADING_DAYS_PER_YEAR)
-        if var_r > 1e-16
-        else None
+        (mean_r / math.sqrt(var_r)) * math.sqrt(_TRADING_DAYS_PER_YEAR) if var_r > 1e-16 else None
     )
 
     peak = navs[0]
@@ -1072,8 +1057,7 @@ def _build_audit(
             title="A 股真实摩擦与涨跌停约束",
             passed=True,
             detail=(
-                "已计提双边 0.03% 佣金 + 卖出 0.05% 印花税 + 10bps 滑点，"
-                "并跳过 ±9.5% 极端日建仓。"
+                "已计提双边 0.03% 佣金 + 卖出 0.05% 印花税 + 10bps 滑点，并跳过 ±9.5% 极端日建仓。"
             ),
         ),
         AuditItemOut(
@@ -1182,14 +1166,10 @@ def run_portfolio_backtest(
         else None
     )
     is_alpha = (
-        round(is_cagr - bm_is_cagr, 2)
-        if is_cagr is not None and bm_is_cagr is not None
-        else None
+        round(is_cagr - bm_is_cagr, 2) if is_cagr is not None and bm_is_cagr is not None else None
     )
 
-    turnover_annual = round(
-        total_turnover * (_TRADING_DAYS_PER_YEAR / max(1, sample_count - 1)), 2
-    )
+    turnover_annual = round(total_turnover * (_TRADING_DAYS_PER_YEAR / max(1, sample_count - 1)), 2)
 
     # 3x3 Parameter Plateau around (min_roe, max_pe_ttm)
     base_roe = config.factors.min_roe if config.factors.min_roe is not None else 12.0

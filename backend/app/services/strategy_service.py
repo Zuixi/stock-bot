@@ -93,9 +93,7 @@ def _to_item_out(row: UserStrategy) -> StrategyItemOut:
 # ── CRUD ──────────────────────────────────────────────────────────────────────
 
 
-async def list_strategies(
-    db: AsyncSession, user_id: uuid.UUID | str | None
-) -> StrategyListOut:
+async def list_strategies(db: AsyncSession, user_id: uuid.UUID | str | None) -> StrategyListOut:
     items: list[StrategyItemOut] = list(engine.STRATEGY_TEMPLATES)
     if user_id is not None:
         uid = _to_uuid(user_id)
@@ -191,11 +189,7 @@ async def _load_sw_l1_by_symbol(db: AsyncSession) -> dict[str, str]:
     members = (
         await db.execute(select(SwIndustryMember.symbol, SwIndustryMember.industry_code))
     ).all()
-    return {
-        str(sym): l1_map[code]
-        for sym, code in members
-        if code in l1_map
-    }
+    return {str(sym): l1_map[code] for sym, code in members if code in l1_map}
 
 
 def _read_regime_snapshot(
@@ -304,14 +298,18 @@ async def evaluate_strategy(
 
     # 1. Recent 20 trading dates boundary + latest stock_features date <= as_of
     recent_20_dates = (
-        await db.execute(
-            select(DailyQuote.trade_date)
-            .where(DailyQuote.trade_date <= as_of)
-            .distinct()
-            .order_by(DailyQuote.trade_date.desc())
-            .limit(20)
+        (
+            await db.execute(
+                select(DailyQuote.trade_date)
+                .where(DailyQuote.trade_date <= as_of)
+                .distinct()
+                .order_by(DailyQuote.trade_date.desc())
+                .limit(20)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     min_20d = recent_20_dates[-1] if recent_20_dates else as_of
 
     avg_amt_sub = (
@@ -402,8 +400,7 @@ async def evaluate_strategy(
         )
     )
     roe_by_sid: dict[int, tuple[float, date]] = {
-        int(sid): (float(val), ann)
-        for sid, val, ann in (await db.execute(roe_stmt)).all()
+        int(sid): (float(val), ann) for sid, val, ann in (await db.execute(roe_stmt)).all()
     }
 
     # 4. SW L1 industry, upcoming unlocks, and regulatory flags
@@ -591,16 +588,20 @@ async def backtest_strategy(
             pit_verified=True,
         )
 
-    rebal_dates = [
-        trading_dates[i] for i in range(0, len(trading_dates), payload.rebalance_days)
-    ]
+    rebal_dates = [trading_dates[i] for i in range(0, len(trading_dates), payload.rebalance_days)]
 
     # 1. Universe (including delisted stocks alive during window -> zero survivorship bias)
     stocks = (
-        await db.execute(
-            select(Stock).where((Stock.delist_date.is_(None)) | (Stock.delist_date >= start_date))
+        (
+            await db.execute(
+                select(Stock).where(
+                    (Stock.delist_date.is_(None)) | (Stock.delist_date >= start_date)
+                )
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     stock_by_id = {s.id: s for s in stocks}
     sid_by_sym = {s.symbol: s.id for s in stocks}
 
@@ -813,27 +814,22 @@ async def backtest_strategy(
             )
             day_rows.append(snap)
         candidates_by_date[rd] = day_rows
-        for q_sym in engine.select_top_candidate_symbols(
-            day_rows, relaxed_cfg, as_of=rd, limit=60
-        ):
+        for q_sym in engine.select_top_candidate_symbols(day_rows, relaxed_cfg, as_of=rd, limit=60):
             if (q_sid := sid_by_sym.get(q_sym)) is not None:
                 qualified_sids.add(q_sid)
 
     # 5. Fetch daily adjusted closes ONLY for the candidate pool that ever qualified
     price_by_symbol: dict[str, dict[date, float]] = {}
     if qualified_sids:
-        px_stmt = (
-            select(
-                DailyQuote.stock_id,
-                DailyQuote.trade_date,
-                DailyQuote.close,
-                DailyQuote.adj_factor,
-            )
-            .where(
-                DailyQuote.stock_id.in_(list(qualified_sids)),
-                DailyQuote.trade_date >= start_date,
-                DailyQuote.trade_date <= end_date,
-            )
+        px_stmt = select(
+            DailyQuote.stock_id,
+            DailyQuote.trade_date,
+            DailyQuote.close,
+            DailyQuote.adj_factor,
+        ).where(
+            DailyQuote.stock_id.in_(list(qualified_sids)),
+            DailyQuote.trade_date >= start_date,
+            DailyQuote.trade_date <= end_date,
         )
         for sid, td, cl, af in (await db.execute(px_stmt)).all():
             s_obj = stock_by_id.get(int(sid))
