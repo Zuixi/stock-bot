@@ -25,5 +25,7 @@ export { DegradedNotice, DEGRADED_REASON_TEXT } from "./DegradedNotice";
 export { ErrorBoundary } from "./ErrorBoundary";
 export { BlockBoundary } from "./BlockBoundary";
 export { formatCnDate, formatAsOf, formatAsOfDate, daysAgoOf } from "./date";
+export { fmtFixed, fmtSigned, fmtYi, fmtMultiple, fmtRatioX } from "./formatNum";
+export { AppFooter, APP_FOOTER_CONFIG } from "./AppFooter";
 export { useElementWidth } from "./useElementWidth";
 export { useMediaQuery, useIsNarrowViewport } from "./useMediaQuery";

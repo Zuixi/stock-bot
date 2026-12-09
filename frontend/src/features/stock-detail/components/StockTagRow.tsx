@@ -63,9 +63,6 @@ export function StockTagRow({ exchange, symbol }: { exchange: Exchange; symbol: 
       {swTagsError && (
         <Typography.Text type="secondary" style={{ fontSize: 12 }} data-testid="sw-tags-error">分类标签加载失败</Typography.Text>
       )}
-      {!swTags.length && !swTagsError && !conceptItems.length && !conceptError && (
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>暂无分类标签</Typography.Text>
-      )}
     </div>
   );
 }

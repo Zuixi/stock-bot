@@ -32,7 +32,8 @@
 
 | 功能 | 说明 | 代码入口 |
 |---|---|---|
-| 个股详情 | 日线 K 线（复权开关 · 十字光标跨价格/成交量 pane 联动 · 成交量刻度 · 数据条随光标联动 · 公告/龙虎榜/大宗/解禁/回购**事件标注**与点击定位，仅日K定位）；报价条（八项行情 + 距 52 周高/低 + PE(TTM) 3 年分位）；成长与盈利（读 financial-summary，与财务 tab 共用缓存）；股性事实行（60 日收益/波动/回撤/趋势 R²/均线多头/量能，样本不足整行不渲染）；公司概况（全称/上市日期/地区/实控人，NULL 不渲染）；「记一笔」直达决策日志（公开路由下未登录给登录入口）；相关数据五类**失败态与空态分离**（失败给重试，不冒充「无记录」）；各区块独立错误边界 + 固定高度占位（加载不跳动） | `frontend/src/pages/stock-detail` · `frontend/src/features/stock-detail` · `/api/v1/exchanges`（`/{exchange}/stocks/{symbol}/quotes`·`/financial-summary`·`/financial-statements`·`/valuation-history`）· `/api/v1/market`（`/dragon-tiger`·`/announcements` 等，均支持 `symbol`）· `/api/v1/journal` |
+| 公司分析覆盖池 | `/company` 标的覆盖池与买方排雷筛选工作台：申万一级筛选、红线预警/盈利质量/近90日解禁一键过滤、多标的横向对比 Comps（最多 8 家），行点击直达公司深度研判台 | `frontend/src/pages/company` · `frontend/src/features/company` · `/api/v1/companies` |
+| 个股详情 | 公司深度研判台（1 总览「投行一页纸」+ 左侧 9 维尽调目录：基本信息/风险红线/财务/估值/商业模式/竞争力/管理层/股东股权/事件驱动）：EV/净负债带、红线雷达、行业工作台 KPI 穿透、杜邦拆解、盈利含金量（净现比/收现比/近似FCF）、单季/TTM/年度/累计多口径三表与修订追溯、足球场图、P25/P50/P75 估值通道、申万 L3 自动 Comps 表与 PB-ROE 散点、3×3 情景敏感性矩阵；保留既有日线 K 线、报价条、成长与盈利、股性事实行、公司概况、「记一笔」决策日志与五类事件联动 | `frontend/src/pages/stock-detail` · `frontend/src/features/stock-detail` · `frontend/src/features/company` · `/api/v1/companies` · `/api/v1/exchanges`（`/{exchange}/stocks/{symbol}/quotes`·`/financial-summary`·`/financial-statements`·`/valuation-history`）· `/api/v1/market`（`/dragon-tiger`·`/announcements` 等，均支持 `symbol`）· `/api/v1/journal` |
 | 个股搜索 | 代码/名称/拼音搜索 | `frontend/src/features/search` · `/api/v1/exchanges` |
 | 股票名录与分类 | 交易所名录、类别、enriched 列表（含行业与估值字段） | `/api/v1/exchanges` |
 | 次新股 | 次新股列表与追踪 | `frontend/src/shared/api/market.ts` · `/api/v1/new-stocks` |

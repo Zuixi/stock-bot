@@ -2,8 +2,8 @@ import { test, expect as baseExpect } from "@playwright/test";
 
 /**
  * 层级式面包屑导航 E2E（依赖运行中的 docker 栈，数据为实盘源）。
- * - /stock/600540（新赛股份）：市场 / 申万L1 / L2 / L3 / {股票名}；行业链来自个股自身 sw_chain
- * - L1 链接可点击进入 /market/industry/**；"市场"可点击返回 /market；末项（股票名）非链接
+ * - /stock/600540（重定向至 /company/600540）：公司分析 / 申万L1 / {股票名}；行业链来自个股自身 sw_chain
+ * - L1 链接可点击进入 /company?sw_l1=... 筛选同行；"公司分析"可点击返回 /company；末项（股票名）非链接
  * - /index/000001.SH（上证指数）：市场 / {指数名}；指数数据缺失时优雅跳过
  *
  * 行业链名称由后端 sw_chain 实时读取驱动断言，避免硬编码实盘行业名。
@@ -18,7 +18,7 @@ interface SwChainNode {
   name: string;
 }
 
-test("个股详情面包屑：申万链完整展示且末项不可点击", async ({ page }) => {
+test("个股详情面包屑：三层单线路径且末项不可点击", async ({ page }) => {
   // 从后端读取个股自身申万链（与页面同一 enriched 端点）
   const resp = await page.request.get(
     "/api/v1/exchanges/Shanghai_Stocks/stocks/600540/enriched"
@@ -34,15 +34,15 @@ test("个股详情面包屑：申万链完整展示且末项不可点击", async
 
   const crumb = page.locator(".ant-breadcrumb");
   await expect(crumb).toBeVisible();
-  await expect(crumb).toContainText("市场");
+  await expect(crumb).toContainText("公司分析");
   await expect(crumb).toContainText(payload.name);
-  // 至少一个行业层级段可见（L1 名称来自 sw_chain）
+  // 申万一级行业段可见（来自 sw_chain）
   await expect(crumb).toContainText(l1!.name);
   // 末项为当前页（股票名）——非链接
   await expect(crumb.getByRole("link", { name: payload.name })).toHaveCount(0);
 });
 
-test("个股详情面包屑：L1 进入行业页 / 市场返回市场页", async ({ page }) => {
+test("个股详情面包屑：L1 进入同行池 / 公司分析返回列表", async ({ page }) => {
   const resp = await page.request.get(
     "/api/v1/exchanges/Shanghai_Stocks/stocks/600540/enriched"
   );
@@ -56,15 +56,15 @@ test("个股详情面包屑：L1 进入行业页 / 市场返回市场页", async
   const crumb = page.locator(".ant-breadcrumb");
   await expect(crumb).toBeVisible();
 
-  // L1 名称链接 → /market/industry/{l1Code}
+  // L1 名称链接 → /company?sw_l1={l1Name}
   await crumb.getByRole("link", { name: l1!.name }).click();
-  await page.waitForURL(new RegExp(`/market/industry/${l1!.code}$`));
+  await page.waitForURL(new RegExp(`/company\\?sw_l1=${encodeURIComponent(l1!.name)}$`));
 
-  // 回到个股页，点击"市场" → /market 根路由
+  // 回到个股页，点击"公司分析" → /company 根路由
   await page.goto("/stock/600540");
   await expect(page.locator(".ant-breadcrumb")).toBeVisible();
-  await page.getByRole("link", { name: "市场" }).click();
-  await page.waitForURL(/\/market$/);
+  await crumb.getByRole("link", { name: "公司分析" }).click();
+  await page.waitForURL(/\/company$/);
 });
 
 test("指数详情面包屑：市场 / 指数名", async ({ page }) => {

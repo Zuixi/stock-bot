@@ -59,17 +59,75 @@ export function QuoteBar({ stock, range, percentile }: QuoteBarProps) {
   const cp = stock.changePercent;
   const trendColor = cp == null || cp === 0 ? colors.flat : cp > 0 ? colors.up : colors.down;
   const changeAmount = stock.change == null ? "--" : `${stock.change > 0 ? "+" : ""}${stock.change.toFixed(2)}`;
-  const labelSize = narrow ? 11 : 12;
-  const valueSize = narrow ? 11 : 13;
+  const labelSize = narrow ? 11 : 11.5;
+  const valueSize = narrow ? 11.5 : 13;
   const failed = range.isError || percentile.isError;
+  const prevClose = stock.prevClose;
+
+  const priceTone = (label: string, val: number | undefined): string | undefined => {
+    if (val == null || prevClose == null) return undefined;
+    if (label !== "今开" && label !== "最高" && label !== "最低") return undefined;
+    if (val > prevClose) return colors.up;
+    if (val < prevClose) return colors.down;
+    return undefined;
+  };
 
   return (
     <div className="quote-bar" data-testid="quote-bar">
-      <div className="quote-bar__identity">
-        <span className="quote-bar__name">{stock.name}</span>
-        <span className="quote-bar__symbol num">{stock.symbol}</span>
-        <Tag className="quote-bar__tag">{EXCHANGE_LABELS[stock.exchange]}</Tag>
-        {stock.industry && <Tag className="quote-bar__tag" color="blue">{stock.industry}</Tag>}
+      <div className="quote-bar__top">
+        <div className="quote-bar__hero">
+          <div className="quote-bar__identity">
+            <span className="quote-bar__name">{stock.name}</span>
+            <span className="quote-bar__symbol num">{stock.symbol}</span>
+            <Tag className="quote-bar__tag">{EXCHANGE_LABELS[stock.exchange]}</Tag>
+            {stock.industry && <Tag className="quote-bar__tag" color="blue">{stock.industry}</Tag>}
+          </div>
+
+          <div className="quote-bar__price">
+            <span className="num quote-bar__last" style={{ color: trendColor }}>
+              {stock.latestPrice == null ? "--" : stock.latestPrice.toFixed(2)}
+            </span>
+            {narrow ? (
+              <Tooltip title={`涨跌额 ${changeAmount}`}>
+                <span className="quote-bar__chg-pill"><ChangeText value={cp} style={{ fontSize: 14, fontWeight: 600 }} /></span>
+              </Tooltip>
+            ) : (
+              <>
+                <span className="quote-bar__chg-pill"><ChangeText value={cp} style={{ fontSize: 14, fontWeight: 600 }} /></span>
+                <ChangeText value={stock.change} suffix="" style={{ fontSize: 12 }} />
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="quote-bar__metrics" data-testid="quote-metric-row">
+          {METRICS.map((m) => {
+            const v = m.read(stock);
+            const tone = priceTone(m.label, v);
+            return (
+              <div className="quote-bar__metric" key={m.label} data-metric={m.label}>
+                <span className="quote-bar__metric-label" style={{ fontSize: labelSize }}>
+                  {m.label}
+                  {m.tip && (
+                    <Tooltip title={m.tip}>
+                      <InfoCircleOutlined style={{ marginLeft: 2, fontSize: 11, color: colors.textSecondary }} />
+                    </Tooltip>
+                  )}
+                </span>
+                {v == null ? (
+                  <span className="quote-bar__metric-value" style={{ color: colors.textSecondary, fontSize: valueSize }}>--</span>
+                ) : m.kind === "cap" ? (
+                  <span className="quote-bar__metric-value"><NumberText value={v} unit="cap" style={{ fontSize: valueSize, fontWeight: 600 }} /></span>
+                ) : (
+                  <span className="quote-bar__metric-value num" style={{ fontSize: valueSize, color: tone }}>
+                    {m.kind === "percent" ? `${v.toFixed(2)}%` : v.toFixed(2)}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
         <div className="quote-bar__actions">
           <JournalEntryAction key={stock.symbol} symbol={stock.symbol} />
           <Button
@@ -84,54 +142,12 @@ export function QuoteBar({ stock, range, percentile }: QuoteBarProps) {
         </div>
       </div>
 
-      <div className="quote-bar__price">
-        <span className="num quote-bar__last" style={{ color: trendColor }}>
-          {stock.latestPrice == null ? "--" : stock.latestPrice.toFixed(2)}
-        </span>
-        {narrow ? (
-          <Tooltip title={`涨跌额 ${changeAmount}`}>
-            <span><ChangeText value={cp} style={{ fontSize: 16, fontWeight: 600 }} /></span>
-          </Tooltip>
-        ) : (
-          <>
-            <ChangeText value={cp} style={{ fontSize: 16, fontWeight: 600 }} />
-            <ChangeText value={stock.change} suffix="" style={{ fontSize: 13 }} />
-          </>
-        )}
-      </div>
-
-      <div className="quote-bar__metrics" data-testid="quote-metric-row">
-        {METRICS.map((m) => {
-          const v = m.read(stock);
-          return (
-            <div className="quote-bar__metric" key={m.label} data-metric={m.label}>
-              <span className="quote-bar__metric-label" style={{ fontSize: labelSize }}>
-                {m.label}
-                {m.tip && (
-                  <Tooltip title={m.tip}>
-                    <InfoCircleOutlined style={{ marginLeft: 2, fontSize: labelSize, color: colors.textSecondary }} />
-                  </Tooltip>
-                )}
-              </span>
-              {v == null ? (
-                <span className="quote-bar__metric-value" style={{ color: colors.textSecondary, fontSize: valueSize }}>--</span>
-              ) : m.kind === "cap" ? (
-                <span className="quote-bar__metric-value"><NumberText value={v} unit="cap" style={{ fontSize: valueSize, fontWeight: 500 }} /></span>
-              ) : (
-                <span className="quote-bar__metric-value num" style={{ fontSize: valueSize }}>
-                  {m.kind === "percent" ? `${v.toFixed(2)}%` : v.toFixed(2)}
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
       <BlockBoundary title="区间与估值分位" minHeight={18}>
         <div className="quote-bar__strip" data-testid="quote-position-strip">
           <span className="quote-bar__strip-item">距高<StripValue text={formatDistance(range.stats?.distanceToHigh)} /></span>
           {range.stats && <RangeRibbon stats={range.stats} />}
           <span className="quote-bar__strip-item">距低<StripValue text={formatDistance(range.stats?.distanceToLow)} /></span>
+          <span className="quote-bar__strip-sep" aria-hidden="true" />
           <span className="quote-bar__strip-item">PE_TTM 3年分位<StripValue text={formatPercentile(percentile.value)} /></span>
           <div className="quote-bar__strip-tail">
             {failed && (

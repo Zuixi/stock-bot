@@ -55,7 +55,7 @@ export const ROUTES: AppRoute[] = [
   { key: "market-hot-sectors", path: "/market/hot-sectors/:category", kind: "page", component: "MarketHotSectorsPage", parent: "main" },
   { key: "market-concept", path: "/market/concept/:boardCode", kind: "page", component: "ConceptBoardPage", parent: "main" },
   { key: "market-sentiment-metric", path: "/market/sentiment/:metric", kind: "page", component: "MarketSentimentMetricPage", parent: "main" },
-  { key: "company", path: "/company", kind: "page", component: "CompanyPage", isPlaceholder: true, parent: "main" },
+  { key: "company", path: "/company", kind: "page", component: "CompanyPage", parent: "main" },
   { key: "company-symbol", path: "/company/:symbol", kind: "page", component: "StockDetailPage", parent: "main" },
   { key: "industry", path: "/industry", kind: "page", component: "IndustryPage", permission: "research:read", parent: "main" },
   { key: "industry-workbench", path: "/industry/:industryKey", kind: "page", component: "IndustryWorkbenchPage", permission: "research:read", parent: "main" },

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getSession, logout as logoutApi, type UserProfile } from "@/shared/api/auth";
 import { ApiError } from "@/shared/api/client";
@@ -17,10 +17,30 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+const UNAUTH_CHECK_COOLDOWN_MS = 3_000;
+const USER_PRIVATE_QUERY_ROOTS = new Set([
+  "watchlist",
+  "watchlists",
+  "triage",
+  "journal",
+  "tags",
+  "user-tags",
+  "admin",
+  "industries",
+  "industry-dashboard",
+  "industry-companies",
+  "industry-knowledge",
+  "industry-securities",
+  "sentiment",
+  "metrics",
+  "content",
+]);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const { user, isAuthenticated, isAuthReady, setUser, clearAuth, setAuthReady } = useAuthStore();
+  const unauthInFlight = useRef(false);
+  const lastUnauthCheckAt = useRef(0);
 
   const { data, isLoading, isError, error, refetch } = useQuery<UserProfile | null>({
     queryKey: ["auth", "session"],
@@ -38,7 +58,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return !(status !== undefined && status >= 400 && status < 500) && count < 2;
     },
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
   });
 
   useEffect(() => {
@@ -50,8 +70,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resetSession = useCallback(() => {
     clearAuth();
     useWatchlistStore.getState().clear();
-    queryClient.clear();
+    // Write null into ["auth", "session"] instead of queryClient.clear() so React Query
+    // does NOT immediately refetch /auth/session and cause a 401 -> 200 -> 401 flash loop.
+    queryClient.setQueryData(["auth", "session"], null);
+    queryClient.removeQueries({
+      predicate: (q) => typeof q.queryKey[0] === "string" && USER_PRIVATE_QUERY_ROOTS.has(q.queryKey[0]),
+    });
   }, [clearAuth, queryClient]);
+
+  const handleUnauthorized = useCallback(() => {
+    const now = Date.now();
+    if (unauthInFlight.current || now - lastUnauthCheckAt.current < UNAUTH_CHECK_COOLDOWN_MS) {
+      return;
+    }
+    unauthInFlight.current = true;
+    lastUnauthCheckAt.current = now;
+    void (async () => {
+      try {
+        const profile = await getSession({ skipAuth: true });
+        if (profile) {
+          // Cookie session is still valid (transient 401 on a single API); keep login stable.
+          queryClient.setQueryData(["auth", "session"], profile);
+          setUser(profile);
+        } else {
+          resetSession();
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          resetSession();
+        }
+      } finally {
+        unauthInFlight.current = false;
+      }
+    })();
+  }, [queryClient, resetSession, setUser]);
 
   const logout = useCallback(async () => {
     try { await logoutApi({ skipAuth: true }); } catch { /* ignore */ } finally { resetSession(); }
@@ -66,13 +118,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onMustChange = () => window.location.assign("/change-password");
-    window.addEventListener("auth:unauthorized", resetSession);
+    window.addEventListener("auth:unauthorized", handleUnauthorized);
     window.addEventListener("auth:password-change-required", onMustChange);
     return () => {
-      window.removeEventListener("auth:unauthorized", resetSession);
+      window.removeEventListener("auth:unauthorized", handleUnauthorized);
       window.removeEventListener("auth:password-change-required", onMustChange);
     };
-  }, [resetSession]);
+  }, [handleUnauthorized]);
 
   return (
     <AuthContext.Provider

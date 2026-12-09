@@ -21,7 +21,7 @@
 frontend/src/
 ├── app/            # 应用装配：router / layouts / theme（theme.ts + theme-context.tsx）
 ├── pages/<路由>/    # 路由级页面，只做编排（组合 features + shared），不含业务逻辑
-├── features/<域>/   # 业务域：auth · concept · industry-research · journal · market · nav · provenance · search · sentiment · stock-detail · triage · watchlist
+├── features/<域>/   # 业务域：auth · company · concept · industry-research · journal · market · nav · provenance · search · sentiment · stock-detail · triage · watchlist
 ├── shared/
 │   ├── api/        # 每个域一个 api 模块（market.ts / marketData.ts / limitUp.ts / industryResearch.ts …）
 │   ├── ui/         # UI 原语：EChart · StateWrapper · DegradedNotice · FreshnessNote · NumberText · ChangeText · DataRow · SectionCard
@@ -87,8 +87,8 @@ frontend/src/
 | `/market/index/:tsCode` | page | `pages/market-index`（`MarketIndexPage`） | 公开 | 指数详情（`/index/:tsCode` 的 redirect 目标） |
 | `/market/hot-sectors/:category` | page | `pages/market-hot-sectors`（`MarketHotSectorsPage`） | 公开 | 热门板块与情绪；保留（Ruling 30 从 redirect 退回） |
 | `/market/concept/:boardCode` | page | `pages/market-concept`（`ConceptBoardPage`） | 公开 | 概念板块；保留（Ruling 30 从 redirect 退回） |
-| `/company` | page（占位） | `pages/company`（`CompanyPage`） | 公开 | 公司分析总览；占位（9 张公司卡片未落地） |
-| `/company/:symbol` | page | `pages/stock-detail`（`StockDetailPage`） | 公开 | 个股详情（`/stock/:symbol` 的 redirect 目标） |
+| `/company` | page | `pages/company`（`CompanyPage`） | 公开 | 公司分析覆盖池与买方排雷筛选工作台：申万行业过滤、红线/盈利质量/解禁排雷芯片、多标的横向对比 Comps，消费 `/api/v1/companies/screener` 与 `/api/v1/companies/compare` |
+| `/company/:symbol` | page | `pages/stock-detail`（`StockDetailPage`） | 公开 | 公司深度研判台（`/stock/:symbol` 的 redirect 目标）：1 总览（投行一页纸：红线雷达/行业KPI穿透/K线/九维速览）+ 左侧 9 维尽调目录（基本信息/风险红线/财务/估值/商业模式/竞争力/管理层/股东股权/事件驱动），消费 `/api/v1/companies/{symbol}/analysis` 与 `/statements` |
 | `/industry` | page | `pages/industry`（`IndustryPage`） | `research:read` | 行业分析看板（`/research` 的 redirect 目标） |
 | `/industry/:industryKey` | page | `pages/industry/workbench`（`IndustryWorkbenchPage`） | `research:read` | 行业投研工作台（`/research/:industryKey` 的 redirect 目标） |
 | `/news` | page | `pages/news`（`NewsPage`） | 公开（免登录） | 资讯；Wave 2 Plan 1 已接入公告 Tab、Plan 2 已接入研报 Tab（均走 `/api/v1/content`），快讯/政策待 Plan 3–4 |

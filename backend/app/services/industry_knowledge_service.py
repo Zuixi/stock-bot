@@ -36,7 +36,8 @@ def assemble_knowledge(entries: list[tuple[str, dict[str, Any]]]) -> IndustryKno
 
 
 async def get_industry_knowledge(db: AsyncSession, industry_key: str) -> IndustryKnowledgeOut:
-    if get_industry(industry_key) is None:
+    cfg = get_industry(industry_key)
+    if cfg is None or not cfg.is_industry:
         raise UnknownIndustryError(f"Industry '{industry_key}' is not configured in registry")
     rows = await repo.list_knowledge(db, industry_key)
     return assemble_knowledge([(r.kind, r.payload) for r in rows])

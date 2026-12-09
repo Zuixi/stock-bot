@@ -19,6 +19,7 @@ router.include_router(
 router.include_router(
     _m("financials").router, prefix="/exchanges/{exchange}/stocks", tags=["stocks", "financials"]
 )
+router.include_router(_m("companies").router, prefix="/companies", tags=["companies"])
 router.include_router(_m("clusters").router, prefix="/clusters", tags=["clusters"])
 router.include_router(_m("market").router, prefix="/market", tags=["market"])
 router.include_router(_m("market_data").router, prefix="/market", tags=["market-data"])

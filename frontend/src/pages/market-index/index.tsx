@@ -72,10 +72,6 @@ export default function IndexDetailPage() {
       </Descriptions>
       <Divider style={{ margin: "16px 0" }} />
       {tsCode && <KlineChart title="指数历史行情" queryKey={`index-kline-${tsCode}`} fetcher={(days) => fetchIndexKline(tsCode, days)} />}
-      <Divider style={{ margin: "16px 0" }} />
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        本页数据仅供参考，不构成投资建议。数据来源可能存在延迟，请以交易所实时数据为准。
-      </Typography.Text>
     </div>
   );
 }
