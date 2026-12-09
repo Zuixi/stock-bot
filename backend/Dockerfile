@@ -20,6 +20,8 @@ WORKDIR /app
 
 ARG VERSION=dev
 ARG COMMIT=none
+ARG APP_COMMIT=""
+ARG APP_BRANCH=""
 ARG BUILD_DATE=unknown
 
 LABEL org.opencontainers.image.title="stock-bot-backend" \
@@ -30,7 +32,8 @@ LABEL org.opencontainers.image.title="stock-bot-backend" \
 ENV PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai \
     APP_VERSION="${VERSION}" \
-    APP_COMMIT="${COMMIT}" \
+    APP_COMMIT="${APP_COMMIT:-${COMMIT}}" \
+    APP_BRANCH="${APP_BRANCH}" \
     UVICORN_WORKERS=1
 
 RUN addgroup -S app && adduser -S app -G app \

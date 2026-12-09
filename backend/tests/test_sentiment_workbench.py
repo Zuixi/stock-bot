@@ -207,6 +207,167 @@ def test_market_metric_queries_filter_stock_id_zero() -> None:
     """Guard against IndustryMetric.stock_id.is_(None) regression (market scope uses stock_id=0)."""
     import inspect
 
-    src = inspect.getsource(svc)
-    assert "stock_id.is_(None)" not in src
-    assert "stock_id == 0" in src
+    from app.repositories import industry_metric_repo as im_repo
+    from app.repositories import sentiment_workbench_repo as sw_repo
+    from app.services import sentiment_quant_engine as quant
+
+    for mod in (svc, im_repo, sw_repo):
+        src = inspect.getsource(mod)
+        assert "stock_id.is_(None)" not in src
+
+    repo_src = inspect.getsource(im_repo)
+    assert 'IM.industry_key == "market"' in repo_src or "IM.industry_key == 'market'" in repo_src
+    assert "IM.stock_id == 0" in repo_src
+
+    quant_src = inspect.getsource(quant)
+    for forbidden in ("sqlalchemy", "redis", "app.repositories", "app.models"):
+        assert forbidden not in quant_src
+
+
+def test_quant_engine_edge_cases_and_regime_classification() -> None:
+    from app.services import sentiment_quant_engine as quant
+
+    assert quant.classify_sector_regime(None) == "样本不足"
+    assert quant.classify_sector_regime(90.0) == "极端过热"
+    assert quant.classify_sector_regime(72.0) == "偏热活跃"
+    assert quant.classify_sector_regime(50.0) == "中性温和"
+    assert quant.classify_sector_regime(20.0) == "偏冷收缩"
+    assert quant.classify_sector_regime(10.0) == "冰点冷门"
+    assert quant.triple_alignment_summary(50.0, 50.0, None, "电子") == (
+        "个股历史样本不足，暂无法生成三层共振摘要。"
+    )
+    assert "显著强于板块" in quant.triple_alignment_summary(60.0, 40.0, 65.0, "电子")
+    assert "明显滞后于板块" in quant.triple_alignment_summary(60.0, 70.0, 45.0, "电子")
+
+
+@pytest.mark.asyncio
+async def test_industry_metric_repo_market_ssot_queries() -> None:
+    from app.repositories import industry_metric_repo as im_repo
+
+    executed: list[str] = []
+
+    class _FakeResult:
+        def all(self) -> list[object]:
+            return []
+
+        def scalar_one_or_none(self) -> object | None:
+            return None
+
+    class _FakeDB:
+        async def execute(self, stmt: object) -> _FakeResult:
+            executed.append(str(stmt))
+            return _FakeResult()
+
+    db = _FakeDB()
+    assert await im_repo.fetch_market_metric_series(db, [], start_date=date(2025, 1, 1)) == []
+    await im_repo.fetch_market_metric_series(
+        db, ["market_sentiment_composite"], start_date=date(2025, 1, 1)
+    )
+    await im_repo.fetch_latest_market_metric_value(db, "market_sentiment_composite")
+    assert len(executed) == 2
+    for sql in executed:
+        assert "industry_metrics.industry_key" in sql
+        assert "industry_metrics.stock_id" in sql
+
+
+@pytest.mark.asyncio
+async def test_redis_distributed_lock_acquire_release_and_fallback() -> None:
+    import redis as sync_redis
+
+    from app.core.redis import CacheClient
+
+    class _FakeRedis:
+        def __init__(self, *, fail: bool = False) -> None:
+            self.data: dict[str, str] = {}
+            self.fail = fail
+
+        async def set(
+            self, key: str, value: str, *, nx: bool = False, ex: int | None = None
+        ) -> bool:
+            if self.fail:
+                raise sync_redis.exceptions.ConnectionError("down")
+            if nx and key in self.data:
+                return False
+            self.data[key] = value
+            return True
+
+        async def eval(self, _script: str, _numkeys: int, key: str, token: str) -> int:
+            if self.fail:
+                raise sync_redis.exceptions.ConnectionError("down")
+            if self.data.get(key) == token:
+                del self.data[key]
+                return 1
+            return 0
+
+    client = CacheClient(_FakeRedis())  # type: ignore[arg-type]
+    tok1 = await client.acquire_lock("k:lock", ttl=15)
+    assert tok1 is not None
+    # Contention fails to acquire
+    assert await client.acquire_lock("k:lock", ttl=15) is None
+    # Wrong token does not release
+    await client.release_lock("k:lock", "wrong-token")
+    assert await client.acquire_lock("k:lock", ttl=15) is None
+    # Matching token releases cleanly
+    await client.release_lock("k:lock", tok1)
+    tok2 = await client.acquire_lock("k:lock", ttl=15)
+    assert tok2 is not None and tok2 != tok1
+
+    # Redis-down fallback never raises
+    down_client = CacheClient(_FakeRedis(fail=True))  # type: ignore[arg-type]
+    assert await down_client.acquire_lock("k:lock") is None
+    await down_client.release_lock("k:lock", "any")
+
+
+def test_api_etag_304_observability_gzip_and_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.api.deps import get_cache, get_db
+    from app.config import settings
+    from app.main import app
+
+    payload = '{"items":[{"k":' + '"v"' + ',"pad":"' + ("x" * 1600) + '"}]}'
+
+    async def _fake_sectors_meta(
+        _db: object, _cache: object, *, days: int = 120
+    ) -> tuple[str, bool, float]:
+        return payload, False, 12.34
+
+    monkeypatch.setattr(svc, "get_sector_sentiments_raw_with_meta", _fake_sectors_meta)
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    monkeypatch.setattr(settings, "app_branch", "Zee/sent-backend-arch")
+    monkeypatch.setattr(settings, "app_commit", "abc1234")
+
+    app.dependency_overrides[get_db] = lambda: None
+    app.dependency_overrides[get_cache] = lambda: None
+    try:
+        with TestClient(app) as client:
+            health = client.get("/health")
+            assert health.status_code == 200
+            hbody = health.json()
+            assert hbody["branch"] == "Zee/sent-backend-arch"
+            assert hbody["commit"] == "abc1234"
+
+            r1 = client.get("/api/v1/market/sentiment/sectors", headers={"Accept-Encoding": "gzip"})
+            assert r1.status_code == 200
+            assert r1.headers["x-cache"] == "MISS"
+            assert r1.headers["server-timing"].startswith("total;dur=")
+            assert "max-age=60" in r1.headers["cache-control"]
+            assert r1.headers["etag"].startswith('W/"')
+            assert r1.headers.get("content-encoding") == "gzip"
+
+            async def _fake_sectors_hit(
+                _db: object, _cache: object, *, days: int = 120
+            ) -> tuple[str, bool, float]:
+                return payload, True, 0.45
+
+            monkeypatch.setattr(svc, "get_sector_sentiments_raw_with_meta", _fake_sectors_hit)
+            r2 = client.get(
+                "/api/v1/market/sentiment/sectors",
+                headers={"If-None-Match": r1.headers["etag"]},
+            )
+            assert r2.status_code == 304
+            assert r2.content == b""
+            assert r2.headers["x-cache"] == "HIT"
+            assert r2.headers["etag"] == r1.headers["etag"]
+    finally:
+        app.dependency_overrides.clear()
