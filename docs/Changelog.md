@@ -1,3 +1,7 @@
+## 2026-12-09 - fix(nav): 根治跨显示器左侧栏文字截断、折叠弹窗堆叠遮挡与首帧闪跳
+
+- **侧栏响应式与折叠态根治**：[NavTree.tsx](../frontend/src/features/nav/NavTree.tsx) 拆分展开/折叠 `openKeys` 状态并接入 `React.memo`，杜绝 `inlineCollapsed` 首帧挂载时 `rc-menu` 将 `defaultOpenKeys` 全部弹成悬浮白框遮挡正文；新增 [moduleIcons.tsx](../frontend/src/features/nav/moduleIcons.tsx) 与 [ModuleSideNav.css](../frontend/src/features/nav/ModuleSideNav.css)，为 `/market`、`/news`、`/sentiment`、`/risk` 四棵侧栏树补齐一级图标与折叠隐藏样式，消除 64px 窄栏文字裁切；[ModuleSideNav.tsx](../frontend/src/features/nav/ModuleSideNav.tsx) 调优展开宽至 `216px` 并新增底部收起/展开开关；[MainLayout.tsx](../frontend/src/app/layouts/MainLayout.tsx) 改用原生 `matchMedia` 零首帧闪跳钩子将默认展开门槛由 `1600px (xxl)` 调至 `1200px (xl)` 并持久化用户折叠偏好，同步加固 [market-global/index.tsx](../frontend/src/pages/market-global/index.tsx) 筛选容器宽度与 [marketSubnavWatchlist.spec.ts](../frontend/e2e/marketSubnavWatchlist.spec.ts) 用例。
+
 ## 2026-12-09 - fix(risk,charts): 修复 EChart 折线图越界溢出，并将 `/risk` 首屏冷加载由 2.3s 优化至百毫秒级
 
 - **零副作用加固（复审收口）**：[EChart.tsx](../frontend/src/shared/ui/EChart.tsx) 改用 `heightRef` 保持 `ResizeObserver` 单次挂载不因动态 `height` 清空 `instanceRef`、卸载取消 `readyRafRef` 并默认开启 `tooltip.confine=true` 防小图提示被裁；[watchlists.py](../backend/app/api/v1/watchlists.py) 与 [queryKeys.ts](../frontend/src/shared/api/queryKeys.ts) 补齐自选增删联动失效风控缓存；[MainLayout.tsx](../frontend/src/app/layouts/MainLayout.tsx) 顶栏 `/sentiment` 预取补 `research:read` 权限守卫；[red_flag_service.py](../backend/app/services/red_flag_service.py) 3 日偏离计算接入 `adj_factor` 复权防除权误报。

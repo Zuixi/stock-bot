@@ -112,7 +112,7 @@ export default function MarketGlobalPage() {
       <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
         <Col span={24}>
           <Card size="small">
-            <Space direction="vertical" size={4}>
+            <Space direction="vertical" size={4} style={{ width: "100%" }}>
               <div className="market-global__filter">
                 <Segmented
                   data-testid="market-global-filter" value={market} onChange={(v) => setMarket(String(v))}

@@ -1,15 +1,15 @@
-import { Badge, Button, Grid, Layout, Typography } from "antd";
+import { Badge, Button, Layout, Typography } from "antd";
 import {
   BarChartOutlined, FundOutlined, ReadOutlined, BankOutlined, GlobalOutlined,
   DashboardOutlined, DeploymentUnitOutlined, ExperimentOutlined, SafetyCertificateOutlined, StarOutlined, SwapOutlined,
 } from "@ant-design/icons";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { SearchBar } from "@/features/search/components/SearchBar";
 import { UserMenu, useAuthStore } from "@/features/auth";
 import { AppFooter, ErrorBoundary, ThemeToggle } from "@/shared/ui";
-import { ModuleSideNav, NavTree, matchActiveKey, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
+import { ModuleSideNav, NavTree, attachModuleIcons, matchActiveKey, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
 import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer";
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
 import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/content";
@@ -40,6 +40,54 @@ const TOP_NAV: NavItem[] = NAV_ROOTS.map((nav) => {
 });
 
 const EMPTY_TREE: NavNode[] = [];
+const MARKET_TREE_WITH_ICONS = attachModuleIcons(MARKET_MODULE_TREE);
+const NEWS_TREE_WITH_ICONS = attachModuleIcons(NEWS_MODULE_TREE);
+const SENTIMENT_TREE_WITH_ICONS = attachModuleIcons(SENTIMENT_MODULE_TREE);
+const RISK_TREE_WITH_ICONS = attachModuleIcons(RISK_MODULE_TREE);
+const SIDEBAR_STORAGE_KEY = "stockbot.sidebar.collapsed";
+
+function readSidebarPreference(): boolean | null {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+    // Ignore storage failures in restricted browsing contexts.
+  }
+  return null;
+}
+
+function useSidebarBreakpoints(): { lg: boolean; xl: boolean } {
+  const [bp, setBp] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return { lg: true, xl: true };
+    }
+    return {
+      lg: window.matchMedia("(min-width: 992px)").matches,
+      xl: window.matchMedia("(min-width: 1200px)").matches,
+    };
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mqLg = window.matchMedia("(min-width: 992px)");
+    const mqXl = window.matchMedia("(min-width: 1200px)");
+    const sync = () => {
+      const nextLg = mqLg.matches;
+      const nextXl = mqXl.matches;
+      setBp((prev) => (prev.lg === nextLg && prev.xl === nextXl ? prev : { lg: nextLg, xl: nextXl }));
+    };
+    sync();
+    mqLg.addEventListener("change", sync);
+    mqXl.addEventListener("change", sync);
+    return () => {
+      mqLg.removeEventListener("change", sync);
+      mqXl.removeEventListener("change", sync);
+    };
+  }, []);
+
+  return bp;
+}
 const TOP_NAV_STYLE: React.CSSProperties = {
   flex: 1,
   minWidth: 0,
@@ -80,7 +128,20 @@ export function MainLayout() {
   const { hasPermission } = useAuthStore();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const screens = Grid.useBreakpoint();
+  const sideBp = useSidebarBreakpoints();
+  const [userCollapsed, setUserCollapsed] = useState<boolean | null>(readSidebarPreference);
+  const sideNavCollapsed = userCollapsed ?? !sideBp.xl;
+  const handleToggleSideNav = useCallback(() => {
+    setUserCollapsed((prev) => {
+      const next = !(prev ?? !sideBp.xl);
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // Ignore storage failures in restricted browsing contexts.
+      }
+      return next;
+    });
+  }, [sideBp.xl]);
 
   const visible = useCallback((v: NavVisibility) =>
     v.kind === "public" ? true : v.kind === "authenticated" ? isAuthenticated : hasPermission(v.permission),
@@ -104,13 +165,13 @@ export function MainLayout() {
   const moduleTree = useMemo(
     () =>
       isMarketRoute
-        ? MARKET_MODULE_TREE
+        ? MARKET_TREE_WITH_ICONS
         : isNewsRoute
-          ? decorateNewsTree(NEWS_MODULE_TREE, newsNavSummaryQuery.data)
+          ? decorateNewsTree(NEWS_TREE_WITH_ICONS, newsNavSummaryQuery.data)
           : isSentimentRoute
-            ? SENTIMENT_MODULE_TREE
+            ? SENTIMENT_TREE_WITH_ICONS
             : isRiskRoute
-              ? RISK_MODULE_TREE
+              ? RISK_TREE_WITH_ICONS
               : EMPTY_TREE,
     [isMarketRoute, isNewsRoute, isSentimentRoute, isRiskRoute, newsNavSummaryQuery.data]
   );
@@ -199,13 +260,14 @@ export function MainLayout() {
       </Header>
 
       <Layout style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-        {screens.lg ? (
+        {sideBp.lg ? (
           <ModuleSideNav
             key={moduleKey}
             nodes={moduleTree}
             defaultOpenKeys={moduleDefaultOpenKeys}
-            collapsed={!screens.xxl}
+            collapsed={sideNavCollapsed}
             onItemHover={isSentimentRoute || isRiskRoute ? handleSideNavHover : undefined}
+            onToggleCollapse={handleToggleSideNav}
           />
         ) : null}
         <Content style={{ padding: moduleTree.length ? "16px 20px" : "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", overscrollBehavior: "contain", overflowAnchor: "none" }}>

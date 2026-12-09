@@ -79,9 +79,9 @@ async function mockAuthedSurface(page: Page) {
 }
 
 test.describe("市场模块树与自选两级 surface", () => {
-  // 左树三档形态（≥1600 展开 / 992–1600 图标档 / <992 不渲染）：
-  // 树与深链用例统一在 1680 宽视口跑「展开档」；三档本身在最后一个用例里单独断言。
-  test.use({ viewport: { width: 1680, height: 900 } });
+  // 左树三档形态（≥1200 展开 216px / 992–1199 64px 图标档 / <992 不渲染）：
+  // 树与深链用例统一在 1440 宽视口跑「展开档」；三档与手动折叠切换在最后一个用例里单独断言。
+  test.use({ viewport: { width: 1440, height: 900 } });
 
   test("/market 左树八目的地齐、非 /market 页不渲染", async ({ page }) => {
     await page.goto("/market");
@@ -165,18 +165,27 @@ test.describe("市场模块树与自选两级 surface", () => {
     await expect(page).toHaveURL(/\/me$/);
   });
 
-  test("左树三档形态：1280 图标档、768 不渲染", async ({ page }) => {
-    // 992–1600：图标档——antd 折叠态给菜单打 `.ant-menu-inline-collapsed`（图标 only、标题进
-    // hover 浮层）；标题文本节点在折叠态仍被渲染（clip 隐藏），故用类名+宽度断言而非 toBeHidden。
+  test("左树三档形态：1280 展开、1080 图标档无弹窗泄漏、768 不渲染且支持手动折叠", async ({ page }) => {
+    // 1280（≥1200 xl）：默认展开 216px
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/market");
     const rail = page.locator('[data-testid="module-side-nav"]');
     await expectVisible(rail).toBeVisible();
+    await expect.poll(async () => (await rail.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(200);
+
+    // 992–1199（lg–xl）：64px 图标档，且折叠态不自弹任何子菜单浮层
+    await page.setViewportSize({ width: 1080, height: 800 });
     await expectVisible(page.locator('[data-testid="module-side-nav"].ant-menu-inline-collapsed')).toBeVisible();
     await expect.poll(async () => (await rail.boundingBox())?.width ?? 0).toBeLessThanOrEqual(66);
+    await expect(page.locator(".ant-menu-submenu-popup:not(.ant-menu-submenu-hidden)")).toHaveCount(0);
 
-    // <992：整块不渲染，宽度让给内容列（/market/global 的宽表在 1280 展开态会溢出，见
-    // MainLayout 的三档注释——这是「挤则默认收起」的实测依据）
+    // 手动展开切换按钮生效
+    const toggle = page.locator('[data-testid="sidebar-collapse-toggle"]');
+    await expectVisible(toggle).toBeVisible();
+    await toggle.click();
+    await expect.poll(async () => (await rail.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(200);
+
+    // <992：整块不渲染，宽度让给内容列
     await page.setViewportSize({ width: 768, height: 800 });
     await expect(rail).toHaveCount(0);
   });
