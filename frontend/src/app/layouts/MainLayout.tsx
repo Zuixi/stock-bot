@@ -8,13 +8,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { SearchBar } from "@/features/search/components/SearchBar";
 import { UserMenu, useAuthStore } from "@/features/auth";
-import { ThemeToggle, AppFooter } from "@/shared/ui";
-import { ErrorBoundary } from "@/shared/ui/ErrorBoundary";
-import { routePatternKey } from "@/app/router/routeKey";
+import { AppFooter, ErrorBoundary, ThemeToggle } from "@/shared/ui";
 import { ModuleSideNav, NavTree, matchActiveKey, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
 import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer";
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
-import { MARKET_MODULE_TREE, NAV_ROOTS } from "@/app/router/route-manifest";
+import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/content";
+import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE } from "@/app/router/route-manifest";
+import { routeOutletKey } from "@/app/router/routeKey";
 
 const { Header, Content } = Layout;
 
@@ -46,6 +46,31 @@ const TOP_NAV_STYLE: React.CSSProperties = {
   justifyContent: "flex-end",
 };
 
+function decorateNewsTree(nodes: NavNode[], summary?: ContentNavSummary): NavNode[] {
+  if (!summary) return nodes;
+  const metaMap: Record<string, string | undefined> = {
+    "news-brief": summary.watchlist_hits > 0 ? `★${summary.watchlist_hits}` : undefined,
+    "news-ann-all": summary.channels.announcements?.total ? String(summary.channels.announcements.total) : undefined,
+    "news-ann-periodic": summary.channels.ann_periodic?.total ? String(summary.channels.ann_periodic.total) : undefined,
+    "news-ann-adhoc": summary.channels.ann_adhoc?.total ? String(summary.channels.ann_adhoc.total) : undefined,
+    "news-ann-forecast": summary.channels.ann_forecast?.total ? String(summary.channels.ann_forecast.total) : undefined,
+    "news-ann-inquiry": summary.channels.ann_inquiry?.total ? String(summary.channels.ann_inquiry.total) : undefined,
+    "news-res-broker": summary.channels.res_broker?.total ? String(summary.channels.res_broker.total) : undefined,
+    "news-mkt-lhb": summary.dragon_tiger.row_count ? String(summary.dragon_tiger.row_count) : undefined,
+    "news-mkt-block": summary.block_trades.row_count ? String(summary.block_trades.row_count) : undefined,
+    "news-my-watch": summary.watchlist_hits ? String(summary.watchlist_hits) : undefined,
+    "news-my-proc": summary.processed_count ? String(summary.processed_count) : undefined,
+    "news-my-arch": summary.archived_count ? String(summary.archived_count) : undefined,
+  };
+  const walk = (list: NavNode[]): NavNode[] =>
+    list.map((n) => ({
+      ...n,
+      meta: metaMap[n.key],
+      children: n.children ? walk(n.children) : undefined,
+    }));
+  return walk(nodes);
+}
+
 export function MainLayout() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -58,14 +83,34 @@ export function MainLayout() {
     v.kind === "public" ? true : v.kind === "authenticated" ? isAuthenticated : hasPermission(v.permission),
   [hasPermission, isAuthenticated]);
 
+  const isMarketRoute = location.pathname === "/market" || location.pathname.startsWith("/market/");
+  const isNewsRoute = location.pathname === "/news" || location.pathname.startsWith("/news/");
+  const moduleKey = isMarketRoute ? "market" : isNewsRoute ? "news" : "none";
+
+  const newsNavSummaryQuery = useQuery({
+    queryKey: ["content-nav-summary"],
+    queryFn: fetchContentNavSummary,
+    enabled: isAuthenticated && isNewsRoute,
+    staleTime: 60_000,
+    retry: false,
+  });
+
   const navNodes = useMemo(() => TOP_NAV.filter((i) => visible(i.visibility)).map((i) => i.nav), [visible]);
   const moduleTree = useMemo(
-    () => (location.pathname === "/market" || location.pathname.startsWith("/market/") ? MARKET_MODULE_TREE : EMPTY_TREE),
-    [location.pathname]
+    () =>
+      isMarketRoute
+        ? MARKET_MODULE_TREE
+        : isNewsRoute
+          ? decorateNewsTree(NEWS_MODULE_TREE, newsNavSummaryQuery.data)
+          : EMPTY_TREE,
+    [isMarketRoute, isNewsRoute, newsNavSummaryQuery.data]
   );
 
   const moduleDefaultOpenKeys = useMemo(() => {
-    const activeKey = matchActiveKey(moduleTree, location.pathname);
+    if (isNewsRoute) {
+      return ["news-announcements", "news-research", "news-market", "news-policy", "news-personal"];
+    }
+    const activeKey = matchActiveKey(moduleTree, location.pathname, location.search);
     if (!activeKey) return undefined;
     const ancestors: string[] = [];
     const walk = (list: NavNode[], trail: string[]): boolean =>
@@ -74,7 +119,7 @@ export function MainLayout() {
         return node.children?.length ? walk(node.children, [...trail, node.key]) : false;
       });
     return walk(moduleTree, []) && ancestors.length ? ancestors : undefined;
-  }, [moduleTree, location.pathname]);
+  }, [isNewsRoute, moduleTree, location.pathname, location.search]);
 
   const triageBadgeQuery = useQuery({
     queryKey: ["triage"],
@@ -117,10 +162,10 @@ export function MainLayout() {
       </Header>
 
       <Layout style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-        {screens.lg ? <ModuleSideNav nodes={moduleTree} defaultOpenKeys={moduleDefaultOpenKeys} collapsed={!screens.xxl} /> : null}
-        <Content style={{ padding: "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", overscrollBehavior: "contain", overflowAnchor: "none" }}>
+        {screens.lg ? <ModuleSideNav key={moduleKey} nodes={moduleTree} defaultOpenKeys={moduleDefaultOpenKeys} collapsed={!screens.xxl} /> : null}
+        <Content style={{ padding: moduleTree.length ? "16px 20px" : "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", overscrollBehavior: "contain", overflowAnchor: "none" }}>
           <div style={isWideWorkspace ? undefined : { maxWidth: 1400, margin: "0 auto" }}>
-            <ErrorBoundary resetKey={routePatternKey(location.pathname)}>
+            <ErrorBoundary resetKey={routeOutletKey(location.pathname)}>
               <Outlet />
             </ErrorBoundary>
           </div>

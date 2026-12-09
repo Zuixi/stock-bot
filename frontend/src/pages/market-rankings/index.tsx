@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { Alert, Breadcrumb, Card, Descriptions, Skeleton, Space, Table, Tabs, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChangeText, SectionCard } from "@/shared/ui";
 import {
   fetchRankingBoard, isRankingBoardKey, RANKING_BOARD_LIMIT, RANKING_BOARD_TABS, RANKING_CATEGORY_LABEL,
@@ -20,7 +20,7 @@ const CALIBER_LABELS = [
 const fmtNum = (v: number | null | undefined, grouping = true) =>
   v == null || Number.isNaN(v) ? "--" : v.toLocaleString(grouping ? "zh-CN" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: grouping });
 
-function RankingBoardTable({ items, sortDirection, onRowClick }: { items: RankingBoardItem[]; sortDirection: "DESC" | "ASC"; onRowClick: (s: string) => void }) {
+function RankingBoardTable({ items, sortDirection, loading, onRowClick }: { items: RankingBoardItem[]; sortDirection: "DESC" | "ASC"; loading?: boolean; onRowClick: (s: string) => void }) {
   const isMonthly = items.some((i) => i.monthly_pct_chg != null);
   const columns: ColumnsType<RankingBoardItem> = [
     { title: "#", dataIndex: "rank", width: 64, align: "right", render: (r: number) => <span className="num">{r}</span> },
@@ -65,7 +65,7 @@ function RankingBoardTable({ items, sortDirection, onRowClick }: { items: Rankin
 
   return (
     <Table<RankingBoardItem>
-      size="small" rowKey="symbol" columns={columns} dataSource={items} pagination={false} scroll={{ y: 560 }}
+      size="small" rowKey="symbol" columns={columns} dataSource={items} loading={loading} pagination={false} scroll={{ y: 560 }}
       onRow={(r) => ({ onClick: () => onRowClick(r.symbol), style: { cursor: "pointer" } })}
       locale={{ emptyText: "本榜口径下当前没有可排序标的" }}
     />
@@ -78,9 +78,10 @@ export default function MarketRankingsPage() {
   const { refetchInterval } = useMarketPolling();
   const activeKey: RankingBoardKey | null = isRankingBoardKey(key) ? key : null;
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isFetching, isError } = useQuery({
     queryKey: ["market", "ranking-board", activeKey],
     queryFn: () => fetchRankingBoard(activeKey as RankingBoardKey, RANKING_BOARD_LIMIT),
+    placeholderData: keepPreviousData,
     staleTime: 5 * 60_000, refetchInterval, enabled: activeKey !== null,
   });
 
@@ -132,7 +133,7 @@ export default function MarketRankingsPage() {
                 ))}
               </Descriptions>
             </Card>
-            <RankingBoardTable items={data.items} sortDirection={data.sortDirection} onRowClick={(s) => navigate(`/company/${s}`)} />
+            <RankingBoardTable items={data.items} sortDirection={data.sortDirection} loading={isFetching} onRowClick={(s) => navigate(`/company/${s}`)} />
             <Paragraph type="secondary" style={{ margin: 0, fontSize: 12 }}>
               数值单位随榜（后端下发）：{data.metricUnit}。缺失一律显示「--」，**不以 0 顶替**——财务字段为空表示"该交易日尚无已公告期"，与"利润为 0"是两件事。
             </Paragraph>

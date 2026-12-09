@@ -96,10 +96,14 @@ def content_metric_row(
     unit: str | None = None,
 ) -> AnyDict:
     r1: AnyDict = {"content_id": cid, "entity_type": "stock", "entity_id": code, "metric_key": key}
-    row: AnyDict = {**r1, "period": period, "value": val, "unit": unit, "source_span": span}
-    if txt is not None or val is None:
-        row["value_text"] = txt
-    return row
+    return {
+        **r1,
+        "period": period,
+        "value": val,
+        "value_text": txt,
+        "unit": unit,
+        "source_span": span,
+    }
 
 
 async def cached_model(

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Breadcrumb, Card, Input, Segmented, Space, Table, Tag, Typography } from "antd";
 import { SearchOutlined } from "@ant-design/icons";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { ColumnsType, TableProps } from "antd/es/table";
 import { ChangeText, DEGRADED_REASON_TEXT, NumberText, formatCnDate } from "@/shared/ui";
 import { fetchHotBoards, type HotBoardCategory, type HotBoardItem } from "@/shared/api/market";
@@ -68,11 +68,19 @@ export default function MarketHotSectorsPage() {
   const [boardTarget, setBoardTarget] = useState<BoardDrilldownTarget | null>(null);
 
   const { refetchInterval } = useMarketPolling();
-  const { data: boardEnvelope } = useQuery({
-    queryKey: ["market", "hot-boards", activeCategory], queryFn: () => fetchHotBoards(activeCategory), enabled: !isConcept, refetchInterval,
+  const { data: boardEnvelope, isFetching: boardFetching } = useQuery({
+    queryKey: ["market", "hot-boards", activeCategory],
+    queryFn: () => fetchHotBoards(activeCategory),
+    enabled: !isConcept,
+    placeholderData: keepPreviousData,
+    refetchInterval,
   });
-  const { data: conceptEnvelope, isError: conceptIsError } = useQuery({
-    queryKey: ["market", "concepts", "list"], queryFn: () => fetchConceptList(), enabled: isConcept, refetchInterval: 300_000,
+  const { data: conceptEnvelope, isFetching: conceptFetching, isError: conceptIsError } = useQuery({
+    queryKey: ["market", "concepts", "list"],
+    queryFn: () => fetchConceptList(),
+    enabled: isConcept,
+    placeholderData: keepPreviousData,
+    refetchInterval: 300_000,
   });
 
   const conceptRows = useMemo(() => (conceptEnvelope?.items ?? []).map(conceptItemToRow), [conceptEnvelope]);
@@ -125,6 +133,7 @@ export default function MarketHotSectorsPage() {
           <Input allowClear prefix={<SearchOutlined />} placeholder="搜索板块名称或代码" value={keyword} onChange={(e) => setKeyword(e.target.value)} style={{ maxWidth: 320 }} />
           <Table<HotBoardRow>
             size="small" rowKey="id"
+            loading={isConcept ? conceptFetching : boardFetching}
             columns={isConcept ? COLUMNS.filter((c) => c.key !== "amount") : COLUMNS}
             dataSource={rows}
             pagination={{ pageSize: 10, showSizeChanger: false, total: keyword.trim() || !conceptEnvelope?.items.length ? rows.length : conceptEnvelope.total }}

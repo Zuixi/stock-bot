@@ -12,6 +12,7 @@ export interface NavNode {
   title: string;
   path?: string;
   badge?: NavBadge;
+  meta?: string;
   icon?: ReactNode;
   children?: NavNode[];
 }

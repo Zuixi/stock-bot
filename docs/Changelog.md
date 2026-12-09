@@ -1,3 +1,16 @@
+## 2026-12-09 - fix(backend): 修复研报批量 upsert 缺列编译错与 job 告警 Redis 降级绕过
+
+- [`universe_ingest.py`](../backend/app/services/universe_ingest.py) 的 `content_metric_row` 始终显式携带 `value_text` 键，消除 SQLAlchemy 批量 `pg_insert` 因行键不一致报 `CompileError`；[`job_alert_service.py`](../backend/app/services/job_alert_service.py) 的 `list_job_failures` 统一经本模块 `get_redis_pool()` 获取客户端后再调用 `read_redis_json_hash`，恢复 Redis 不可用时的降级隔离。
+
+## 2026-12-09 - fix(nav,market,news): 全面消除 `/market` 与 `/news` 菜单切换与筛选抖动
+
+- [`routeKey.ts`](../frontend/src/app/router/routeKey.ts) 将顶层壳错误边界键固定为 `"/main"`（`/` 独立），并在 [`MainLayout.tsx`](../frontend/src/app/layouts/MainLayout.tsx) 内层 `<Outlet />` 挂 `routeOutletKey`，`ModuleSideNav` 按 `moduleKey` 锚定：在 `/market/*` 与 `/news/*` 全部左侧菜单间切换时不再重挂顶栏与侧栏。
+- [`NewsDragonTigerView.tsx`](../frontend/src/features/content/NewsDragonTigerView.tsx)、[`NewsBlockTradesView.tsx`](../frontend/src/features/content/NewsBlockTradesView.tsx)、[`NewsFeedWorkspace.tsx`](../frontend/src/features/content/NewsFeedWorkspace.tsx)、[`NewsBriefingView.tsx`](../frontend/src/features/content/NewsBriefingView.tsx)、[`ContentInspector.tsx`](../frontend/src/features/content/ContentInspector.tsx) 及 `/market` 侧 [`market-rankings`](../frontend/src/pages/market-rankings/index.tsx)、[`market-hot-sectors`](../frontend/src/pages/market-hot-sectors/index.tsx)、[`market-category`](../frontend/src/pages/market-category/index.tsx) 统一补齐 `keepPreviousData`（或按频道保旧）、表格原地 `loading` 态与防抖，避免筛选/翻页/切榜时卸载重绘抖动。
+
+## 2026-12-08 - feat(news): 重构 `/news` 专业投研资讯中心与 `/api/v1/content` 全套读面
+
+- 将 `/news` 升级为登录可见的扁平语义子路由投研工作台（`/news` 今日要闻台 + `/news/announcements` · `/news/policy` · `/news/research` · `/news/flash` · `/news/dragon-tiger` · `/news/block-trades`），接入左树 `NEWS_MODULE_TREE`、Master-Detail 验原/30日事件链/批注面板、对比表切换、键盘导航与龙虎榜/大宗交易量化看板；后端 `/api/v1/content` 收紧为登录态并新增 `/feed`、`/nav-summary`、`/brief`、`/{id}/context`、`/batch-state`、`/market/dragon-tiger`、`/market/block-trades` 及确定性规则分类与预留抽取扩展槽（暂不接 AI）。
+
 ## 2026-12-09 - feat(company): Phase 2 深度尽调档案接入（按需懒加载 + Worker 全市场回灌 + 5 大 Tab 真数据升级）
 
 - **数据层与迁移**：新增 [company_dossier.py](../backend/app/models/company_dossier.py)（10 张规范化表：`company_dossier_sync_state`、`company_main_business`、`company_executives`、`company_dividends`、`company_top_holders`、`company_holder_numbers`、`company_holder_trades`、`company_pledge_stats`、`company_audit_opinions`、`company_earnings_events`）与 Alembic 迁移 [d2e3f4a5b6c7_add_company_dossier_tables.py](../backend/app/migrations/versions/d2e3f4a5b6c7_add_company_dossier_tables.py)。

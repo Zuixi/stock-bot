@@ -62,7 +62,13 @@ export const ROUTES: AppRoute[] = [
   { key: "sentiment", path: "/sentiment", kind: "page", component: "SentimentPage", permission: "research:read", parent: "main" },
   { key: "admin-users", path: "/admin/users", kind: "page", component: "AdminUsersPage", permission: "users:manage", parent: "main" },
   { key: "change-password", path: "/change-password", kind: "page", component: "ChangePasswordPage", requiresAuth: true, parent: "main" },
-  { key: "news", path: "/news", kind: "page", component: "NewsPage", parent: "main" },
+  { key: "news", path: "/news", kind: "page", component: "NewsPage", requiresAuth: true, parent: "main" },
+  { key: "news-announcements", path: "/news/announcements", kind: "page", component: "NewsPage", requiresAuth: true, parent: "main" },
+  { key: "news-policy", path: "/news/policy", kind: "page", component: "NewsPage", requiresAuth: true, parent: "main" },
+  { key: "news-research", path: "/news/research", kind: "page", component: "NewsPage", requiresAuth: true, parent: "main" },
+  { key: "news-flash", path: "/news/flash", kind: "page", component: "NewsPage", requiresAuth: true, parent: "main" },
+  { key: "news-dragon-tiger", path: "/news/dragon-tiger", kind: "page", component: "NewsPage", requiresAuth: true, parent: "main" },
+  { key: "news-block-trades", path: "/news/block-trades", kind: "page", component: "NewsPage", requiresAuth: true, parent: "main" },
   { key: "macro", path: "/macro", kind: "page", component: "MacroPage", isPlaceholder: true, parent: "main" },
   { key: "valuegraph", path: "/valuegraph", kind: "page", component: "ValueGraphPage", isPlaceholder: true, parent: "main" },
   { key: "strategy", path: "/strategy", kind: "page", component: "StrategyPage", isPlaceholder: true, parent: "main" },
@@ -102,4 +108,57 @@ export const MARKET_MODULE_TREE: NavNode[] = [
   { key: "market-regulatory-leaf", title: "监管雷达", path: "/market/regulatory" },
   { key: "market-global-leaf", title: "全球市场", path: "/market/global" },
   { key: "market-data-sources-leaf", title: "数据版图", path: "/market/data-sources" },
+];
+
+export const NEWS_MODULE_TREE: NavNode[] = [
+  { key: "news-brief", title: "今日要闻台", path: "/news" },
+  {
+    key: "news-announcements",
+    title: "上市公司公告",
+    children: [
+      { key: "news-ann-all", title: "全部公告", path: "/news/announcements" },
+      { key: "news-ann-periodic", title: "定期报告", path: "/news/announcements?sub=periodic" },
+      { key: "news-ann-adhoc", title: "临时公告", path: "/news/announcements?sub=adhoc" },
+      { key: "news-ann-forecast", title: "业绩预告与快报", path: "/news/announcements?sub=forecast" },
+      { key: "news-ann-inquiry", title: "问询函与回复", path: "/news/announcements?sub=inquiry" },
+    ],
+  },
+  {
+    key: "news-policy",
+    title: "政府官媒政策",
+    children: [
+      { key: "news-pol-all", title: "全部政策", path: "/news/policy" },
+      { key: "news-pol-central", title: "国务院及中央政策", path: "/news/policy?sub=central" },
+      { key: "news-pol-ministry", title: "部委政策", path: "/news/policy?sub=ministry" },
+      { key: "news-pol-local", title: "地方政府政策", path: "/news/policy?sub=local" },
+      { key: "news-pol-regulatory", title: "监管动态与处罚", path: "/news/policy?sub=regulatory" },
+    ],
+  },
+  {
+    key: "news-research",
+    title: "研究资讯",
+    children: [
+      { key: "news-res-broker", title: "券商研报", path: "/news/research?sub=broker" },
+      { key: "news-res-assoc", title: "行业协会公告", path: "/news/research?sub=association" },
+      { key: "news-res-third", title: "第三方研究机构", path: "/news/research?sub=third_party" },
+    ],
+  },
+  {
+    key: "news-market",
+    title: "市场资讯",
+    children: [
+      { key: "news-mkt-flash", title: "财经新闻快讯", path: "/news/flash" },
+      { key: "news-mkt-lhb", title: "龙虎榜数据", path: "/news/dragon-tiger" },
+      { key: "news-mkt-block", title: "大宗交易", path: "/news/block-trades" },
+    ],
+  },
+  {
+    key: "news-personal",
+    title: "我的追踪",
+    children: [
+      { key: "news-my-watch", title: "自选相关", path: "/news?scope=watchlist" },
+      { key: "news-my-proc", title: "待深入", path: "/news?status=processed" },
+      { key: "news-my-arch", title: "已归档", path: "/news?status=archived" },
+    ],
+  },
 ];
