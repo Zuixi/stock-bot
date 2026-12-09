@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from app.api.deps import CacheDep, CurrentUserDep, DbDep, OptionalUserDep
+from app.api.deps import CacheDep, CurrentUserDep, DbDep, OptionalUserDep, ReadDbDep
 from app.schemas.strategy import (
     StrategyBacktestIn,
     StrategyBacktestOut,
@@ -21,7 +21,7 @@ router = APIRouter()
 
 
 @router.get("", response_model=StrategyListOut)
-async def list_strategies(db: DbDep, user: OptionalUserDep) -> StrategyListOut:
+async def list_strategies(db: ReadDbDep, user: OptionalUserDep) -> StrategyListOut:
     uid = user.user_id if user.is_authenticated and user.user_id else None
     return await svc.list_strategies(db, uid)
 
@@ -60,7 +60,7 @@ async def delete_strategy(strategy_id: str, db: DbDep, user: CurrentUserDep) -> 
 
 @router.post("/evaluate", response_model=StrategyEvaluateOut)
 async def evaluate_strategy(
-    payload: StrategyEvaluateIn, db: DbDep, cache: CacheDep, user: OptionalUserDep
+    payload: StrategyEvaluateIn, db: ReadDbDep, cache: CacheDep, user: OptionalUserDep
 ) -> StrategyEvaluateOut:
     uid = user.user_id if user.is_authenticated and user.user_id else None
     return await svc.evaluate_strategy(db, cache, payload, user_id=uid)
@@ -68,6 +68,6 @@ async def evaluate_strategy(
 
 @router.post("/backtest", response_model=StrategyBacktestOut)
 async def backtest_strategy(
-    payload: StrategyBacktestIn, db: DbDep, cache: CacheDep, _user: OptionalUserDep
+    payload: StrategyBacktestIn, db: ReadDbDep, cache: CacheDep, _user: OptionalUserDep
 ) -> StrategyBacktestOut:
     return await svc.backtest_strategy(db, cache, payload)

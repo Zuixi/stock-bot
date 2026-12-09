@@ -1,3 +1,9 @@
+## 2026-12-09 - perf(platform): 全栈性能加固、图表按需树摇、跨模块解耦与 Tier-1 基准扩充
+
+- **前端首屏与图表渲染**：新增 [`echartsCore.ts`](../frontend/src/shared/ui/echartsCore.ts) 按需注册 6 类图表与渲染器，[`EChart.tsx`](../frontend/src/shared/ui/EChart.tsx) / [`KlineChart.tsx`](../frontend/src/shared/ui/kline/KlineChart.tsx) 切至 `ReactEChartsCore` + `React.memo`/`useMemo` 防重绘；[`vite.config.ts`](../frontend/vite.config.ts) 拆分 `vendor-react`/`vendor-antd`/`vendor-echarts`/`vendor-query` 长期缓存包（最大业务 chunk 从 1,178 kB 降至 104 kB，ECharts 缩至 705 kB）；新增 [`queryKeys.ts`](../frontend/src/shared/api/queryKeys.ts) 统一自选/体检/策略跨模块缓存失效。
+- **后端运行时与连接池保护**：[`main.py`](../backend/app/main.py) 迁移至 `lifespan`、启用 `ORJSONResponse` + `GZipMiddleware` 与纯 ASGI 慢请求打点（`X-Process-Time-Ms` & `>500ms` 告警）；[`database.py`](../backend/app/core/database.py) 与 [`deps.py`](../backend/app/api/deps.py) 新增 `pool_recycle=1800`、asyncpg 20s 语句超时、`ReadDbDep` 只读会话及 `limit_concurrency` 并发信号量护栏。
+- **分层解耦与基准门禁**：抽取共享仓储 [`cross_section_repo.py`](../backend/app/repositories/cross_section_repo.py)，将 [`strategy_engine.py`](../backend/app/services/strategy_engine.py) 拆为 `strategy_templates` / `strategy_engine` / `strategy_backtest` 三模块，在 [`feature_service.py`](../backend/app/services/feature_service.py) 与 [`jobs.py`](../backend/app/scheduler/jobs.py) 接入日终 `stock_features` 自动物化，并新增 Tier-1 策略基准 [`test_strategy_engine_bench.py`](../backend/tests/benchmarks/test_strategy_engine_bench.py)（同步刷新 `benchmarks/baseline.json`）。
+
 ## 2026-12-09 - feat(strategy): 落地投行级策略引擎 `/strategy` 与 `/api/v1/strategies`
 
 - 后端新增 `user_strategies` 表与迁移（`e3f4a5b6c7d8`）、纯函数量化引擎 [`strategy_engine.py`](../backend/app/services/strategy_engine.py)（3 套内置策略模板、5 段选股漏斗、4 种配权模式、公司排雷红线与净现比质量因子、自选持仓状态 Diff 产出 `trim`/`exit` 信号、PIT 证据链、样本内外组合回测/预过滤加速参数高原/60 日相关性/审计清单）、异步读面 [`strategy_service.py`](../backend/app/services/strategy_service.py)（日级截面快照缓存实现调参零 SQL、PostgreSQL 原生 `regr_r2`/波动率/均线 60D 聚合兜底、`asyncio.to_thread` + 并发信号量隔离主循环）与 `/api/v1/strategies` 接口，附单测、性能断言与 API 测试。
