@@ -2,11 +2,8 @@
 import * as echarts from "echarts/core";
 import {
   BarChart,
-  CandlestickChart,
   LineChart,
   ScatterChart,
-  TreeChart,
-  TreemapChart,
 } from "echarts/charts";
 import {
   AxisPointerComponent,
@@ -17,9 +14,7 @@ import {
   MarkLineComponent,
   MarkPointComponent,
   TitleComponent,
-  ToolboxComponent,
   TooltipComponent,
-  VisualMapComponent,
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 
@@ -27,9 +22,6 @@ echarts.use([
   LineChart,
   BarChart,
   ScatterChart,
-  CandlestickChart,
-  TreemapChart,
-  TreeChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,
@@ -38,9 +30,7 @@ echarts.use([
   MarkAreaComponent,
   MarkPointComponent,
   TitleComponent,
-  VisualMapComponent,
   AxisPointerComponent,
-  ToolboxComponent,
   CanvasRenderer,
 ]);
 

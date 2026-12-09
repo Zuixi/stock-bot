@@ -1,3 +1,4 @@
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import { echarts } from "./echartsCore";
 import { useTheme } from "@/app/theme-context";
@@ -9,6 +10,7 @@ interface Props {
   silent?: boolean;
   onEvents?: Record<string, (params: unknown) => void>;
   group?: string;
+  replaceMerge?: string | string[];
   onChartReady?: (instance: unknown) => void;
 }
 
@@ -43,23 +45,72 @@ function withChartTheme(option: Record<string, unknown>, c: ThemePalette): Recor
   return deepMerge(defaults, norm);
 }
 
-export function EChart({ option, height = 300, silent = false, onEvents, group, onChartReady }: Props) {
+export const EChart = memo(function EChart({
+  option,
+  height = 300,
+  silent = false,
+  onEvents,
+  group,
+  replaceMerge,
+  onChartReady,
+}: Props) {
   const { colors } = useTheme();
-  const themed = withChartTheme(option, colors);
-  return (
-    <ReactEChartsCore
-      echarts={echarts}
-      option={silent ? { ...themed, animation: false, tooltip: { show: false } } : themed}
-      notMerge lazyUpdate onEvents={onEvents}
-      onChartReady={(instance) => {
-        if (group) { (instance as { group?: string }).group = group; echarts.connect(group); }
-        onChartReady?.(instance);
-      }}
-      style={{ height, width: "100%" }}
-      opts={{ renderer: "canvas" }}
-    />
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const instanceRef = useRef<{ resize?: () => void } | null>(null);
+
+  const themed = useMemo(() => withChartTheme(option, colors), [option, colors]);
+  const finalOption = useMemo(
+    () => (silent ? { ...themed, animation: false, tooltip: { show: false } } : themed),
+    [themed, silent]
   );
-}
+
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let rafId: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (rafId != null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        instanceRef.current?.resize?.();
+      });
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (rafId != null) window.cancelAnimationFrame(rafId);
+      instanceRef.current = null;
+    };
+  }, []);
+
+  const handleChartReady = useCallback(
+    (instance: unknown) => {
+      instanceRef.current = instance as { resize?: () => void };
+      if (group) {
+        (instance as { group?: string }).group = group;
+        echarts.connect(group);
+      }
+      onChartReady?.(instance);
+    },
+    [group, onChartReady]
+  );
+
+  return (
+    <div ref={wrapperRef} style={{ height, width: "100%" }}>
+      <ReactEChartsCore
+        echarts={echarts}
+        option={finalOption}
+        notMerge={replaceMerge === undefined}
+        replaceMerge={replaceMerge}
+        lazyUpdate
+        onEvents={onEvents}
+        onChartReady={handleChartReady}
+        style={{ height, width: "100%" }}
+        opts={{ renderer: "canvas" }}
+      />
+    </div>
+  );
+});
 
 function downsample<T>(data: T[], maxPoints: number): T[] {
   if (maxPoints <= 0 || data.length <= maxPoints) return data;
