@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CountBadge } from "./CountBadge";
 import type { NavNode } from "./types";
+import "./NavTree.css";
 
 type NavTreeNode = NonNullable<MenuProps["items"]>[number];
 
@@ -64,7 +65,7 @@ function toMenuItems(
   hover?: HoverHandlers
 ): NavTreeNode[] {
   return nodes.map((node) => {
-    const label = (
+    const label = isInline ? (
       <span
         data-nav-label={node.title}
         className={node.meta ? "nav-tree__label nav-tree__label--with-meta" : "nav-tree__label"}
@@ -78,6 +79,11 @@ function toMenuItems(
             {node.meta}
           </span>
         )}
+      </span>
+    ) : (
+      <span data-nav-label={node.title}>
+        {node.title}
+        {node.badge && <CountBadge badge={node.badge} />}
       </span>
     );
     const hoverProps = hover

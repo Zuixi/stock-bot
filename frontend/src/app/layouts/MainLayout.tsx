@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { SearchBar } from "@/features/search/components/SearchBar";
 import { UserMenu, useAuthStore } from "@/features/auth";
 import { AppFooter, ErrorBoundary, ThemeToggle } from "@/shared/ui";
-import { ModuleSideNav, NavTree, attachModuleIcons, matchActiveKey, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
+import { ModuleMobileBar, ModuleSideNav, NavTree, attachModuleIcons, matchActiveKey, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
 import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer";
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
 import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/content";
@@ -46,15 +46,12 @@ const SENTIMENT_TREE_WITH_ICONS = attachModuleIcons(SENTIMENT_MODULE_TREE);
 const RISK_TREE_WITH_ICONS = attachModuleIcons(RISK_MODULE_TREE);
 const SIDEBAR_STORAGE_KEY = "stockbot.sidebar.collapsed";
 
-function readSidebarPreference(): boolean | null {
+function readDesktopSidebarCollapsed(): boolean {
   try {
-    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
-    if (raw === "1") return true;
-    if (raw === "0") return false;
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
   } catch {
-    // Ignore storage failures in restricted browsing contexts.
+    return false;
   }
-  return null;
 }
 
 function useSidebarBreakpoints(): { lg: boolean; xl: boolean } {
@@ -129,18 +126,30 @@ export function MainLayout() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const sideBp = useSidebarBreakpoints();
-  const [userCollapsed, setUserCollapsed] = useState<boolean | null>(readSidebarPreference);
-  const sideNavCollapsed = userCollapsed ?? !sideBp.xl;
+  const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(readDesktopSidebarCollapsed);
+  const [compactExpanded, setCompactExpanded] = useState(false);
+
+  // Reset temporary narrow-screen expansion whenever viewport crosses the xl (1200px) threshold
+  // so moving a window across monitors always adapts cleanly without locking stale state.
+  useEffect(() => {
+    setCompactExpanded(false);
+  }, [sideBp.xl]);
+
+  const sideNavCollapsed = sideBp.xl ? desktopCollapsed : !compactExpanded;
   const handleToggleSideNav = useCallback(() => {
-    setUserCollapsed((prev) => {
-      const next = !(prev ?? !sideBp.xl);
-      try {
-        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // Ignore storage failures in restricted browsing contexts.
-      }
-      return next;
-    });
+    if (sideBp.xl) {
+      setDesktopCollapsed((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+        } catch {
+          // Ignore storage failures in restricted browsing contexts.
+        }
+        return next;
+      });
+    } else {
+      setCompactExpanded((prev) => !prev);
+    }
   }, [sideBp.xl]);
 
   const visible = useCallback((v: NavVisibility) =>
@@ -272,6 +281,7 @@ export function MainLayout() {
         ) : null}
         <Content style={{ padding: moduleTree.length ? "16px 20px" : "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", overscrollBehavior: "contain", overflowAnchor: "none" }}>
           <div style={isWideWorkspace ? undefined : { maxWidth: 1400, margin: "0 auto" }}>
+            {!sideBp.lg && moduleTree.length > 0 ? <ModuleMobileBar nodes={moduleTree} /> : null}
             <ErrorBoundary resetKey={routeOutletKey(location.pathname)}>
               <Outlet />
             </ErrorBoundary>

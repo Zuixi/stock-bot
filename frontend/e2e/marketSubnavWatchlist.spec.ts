@@ -185,8 +185,9 @@ test.describe("市场模块树与自选两级 surface", () => {
     await toggle.click();
     await expect.poll(async () => (await rail.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(200);
 
-    // <992：整块不渲染，宽度让给内容列
+    // <992：侧栏卸载，由 MainLayout 统一渲染顶部横向模块胶囊条（无横向溢出）
     await page.setViewportSize({ width: 768, height: 800 });
     await expect(rail).toHaveCount(0);
+    await expectVisible(page.locator('[data-testid="module-mobile-nav"]')).toBeVisible();
   });
 });

@@ -487,16 +487,7 @@
   background: var(--bg-elevated);
 }
 
-/* Mobile Nav Chips */
-.rk-mobile-nav {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 10px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--border);
-}
-
+/* Scenario Selector Chips */
 .rk-chip-btn {
   border: 1px solid var(--border);
   background: var(--bg-panel);

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
-import { Alert, Button, Grid, Skeleton, Space, Spin, message } from "antd";
+import { Alert, Button, Skeleton, Space, Spin, message } from "antd";
 import { ImportOutlined, PlusOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   fetchRiskDashboard,
@@ -60,14 +60,6 @@ const subviewFallback = (
   </div>
 );
 
-const MOBILE_CHANNELS = [
-  { path: "/risk", label: "风控驾驶舱" },
-  { path: "/risk/positions", label: "个股防线" },
-  { path: "/risk/portfolio", label: "暴露与压测" },
-  { path: "/risk/systemic", label: "系统性预案" },
-  { path: "/risk/rules", label: "规则与审计" },
-] as const;
-
 const VIEW_META: Record<string, { title: string; subtitle: string }> = {
   "/risk": {
     title: "风控驾驶舱",
@@ -93,8 +85,6 @@ const VIEW_META: Record<string, { title: string; subtitle: string }> = {
 
 export default function RiskPage() {
   const { pathname } = useLocation();
-  const navigate = useNavigate();
-  const screens = Grid.useBreakpoint();
   const queryClient = useQueryClient();
 
   const [source, setSource] = useState<RiskDataSource>("portfolio");
@@ -122,21 +112,6 @@ export default function RiskPage() {
 
   const dashboard = dashboardQuery.data;
   const meta = VIEW_META[pathname] ?? VIEW_META["/risk"];
-
-  const mobileBar = !screens.lg ? (
-    <div className="rk-mobile-nav">
-      {MOBILE_CHANNELS.map((ch) => (
-        <button
-          key={ch.path}
-          type="button"
-          className={`rk-chip-btn ${pathname === ch.path ? "rk-chip-btn--active" : ""}`}
-          onClick={() => navigate(ch.path)}
-        >
-          {ch.label}
-        </button>
-      ))}
-    </div>
-  ) : null;
 
   const renderPortfolioBoundBody = () => {
     if (dashboardQuery.isLoading && !dashboard) {
@@ -231,7 +206,6 @@ export default function RiskPage() {
 
   return (
     <div className="rk-shell">
-      {mobileBar}
       <RiskCommandBar
         title={meta.title}
         subtitle={meta.subtitle}

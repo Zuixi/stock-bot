@@ -1,7 +1,8 @@
 import { Layout, Tooltip } from "antd";
 import { MenuFoldOutlined, MenuUnfoldOutlined } from "@ant-design/icons";
-import { memo, type ReactNode } from "react";
-import { NavTree } from "./NavTree";
+import { memo, useMemo, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { NavTree, matchActiveKey } from "./NavTree";
 import type { NavNode } from "./types";
 import "./ModuleSideNav.css";
 
@@ -75,5 +76,49 @@ export const ModuleSideNav = memo(function ModuleSideNav({
         </div>
       )}
     </Layout.Sider>
+  );
+});
+
+function flattenNavLeaves(nodes: NavNode[]): NavNode[] {
+  const leaves: NavNode[] = [];
+  const walk = (list: NavNode[]) => {
+    for (const node of list) {
+      if (node.children?.length) {
+        walk(node.children);
+      } else if (node.path) {
+        leaves.push(node);
+      }
+    }
+  };
+  walk(nodes);
+  return leaves;
+}
+
+export const ModuleMobileBar = memo(function ModuleMobileBar({ nodes }: { nodes: NavNode[] }) {
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const leaves = useMemo(() => flattenNavLeaves(nodes), [nodes]);
+  const activeKey = useMemo(() => matchActiveKey(nodes, pathname, search), [nodes, pathname, search]);
+
+  if (!leaves.length) return null;
+
+  return (
+    <nav className="module-mobile-nav" aria-label="模块导航" data-testid="module-mobile-nav">
+      {leaves.map((leaf) => {
+        const isActive = leaf.key === activeKey;
+        return (
+          <button
+            key={leaf.key}
+            type="button"
+            className={`module-mobile-nav__chip${isActive ? " module-mobile-nav__chip--active" : ""}`}
+            aria-current={isActive ? "page" : undefined}
+            onClick={() => leaf.path && navigate(leaf.path)}
+          >
+            {leaf.icon}
+            <span>{leaf.title}</span>
+          </button>
+        );
+      })}
+    </nav>
   );
 });

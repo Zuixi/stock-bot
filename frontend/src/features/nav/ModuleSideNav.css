@@ -54,34 +54,6 @@
   color: var(--text-primary);
 }
 
-/* NavTree label layout (expanded inline + hover submenu popups) */
-.nav-tree__label {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.nav-tree__label--with-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-  width: 100%;
-}
-
-.nav-tree__title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nav-tree__meta {
-  flex-shrink: 0;
-  font-size: 11px;
-  color: var(--text-secondary);
-  font-weight: 500;
-}
-
 /* Guarantee collapsed 64px icon rail hides text cleanly without width/overflow leak */
 .module-side-nav .ant-menu-inline-collapsed > .ant-menu-item .nav-tree__label,
 .module-side-nav .ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title .nav-tree__label {
@@ -89,4 +61,56 @@
   width: 0;
   opacity: 0;
   overflow: hidden;
+}
+
+/* Unified <992px horizontal module strip inside MainLayout Content */
+.module-mobile-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.module-mobile-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.module-mobile-nav__chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.module-mobile-nav__chip:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+
+.module-mobile-nav__chip--active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 500;
+}
+
+.module-mobile-nav__chip--active:hover {
+  background: var(--accent);
+  color: #ffffff;
 }
