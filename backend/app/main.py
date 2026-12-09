@@ -1,9 +1,12 @@
 """FastAPI application factory and lifecycle management."""
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 
 from app.api.v1 import router as api_v1_router
 from app.config import settings
@@ -17,6 +20,29 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    for name, fn, msg in (
+        ("Redis", get_redis_pool, "caching disabled"),
+        ("RabbitMQ", get_mq_channel, "async tasks will queue locally"),
+    ):
+        try:
+            await fn()
+            logger.info("%s connected", name)
+        except Exception as e:
+            logger.warning("%s unavailable — %s: %s", name, msg, e)
+    from app.services.data_init import maybe_seed_on_startup  # noqa: PLC0415
+
+    await maybe_seed_on_startup()
+    logger.info("Stock Bot API started (env=%s)", settings.app_env)
+    try:
+        yield
+    finally:
+        await close_redis_pool()
+        await close_mq_connection()
+        logger.info("Stock Bot API stopped")
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Stock Bot API",
@@ -24,7 +50,9 @@ def create_app() -> FastAPI:
         docs_url="/docs",
         redoc_url="/redoc",
         description="A-share stock universe, quotes, features, and clustering.",
+        lifespan=_lifespan,
     )
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -34,28 +62,6 @@ def create_app() -> FastAPI:
     )
     app.include_router(api_v1_router)
 
-    @app.on_event("startup")
-    async def startup() -> None:
-        for name, fn, msg in (
-            ("Redis", get_redis_pool, "caching disabled"),
-            ("RabbitMQ", get_mq_channel, "async tasks will queue locally"),
-        ):
-            try:
-                await fn()
-                logger.info("%s connected", name)
-            except Exception as e:
-                logger.warning("%s unavailable — %s: %s", name, msg, e)
-        from app.services.data_init import maybe_seed_on_startup  # noqa: PLC0415
-
-        await maybe_seed_on_startup()
-        logger.info("Stock Bot API started (env=%s)", settings.app_env)
-
-    @app.on_event("shutdown")
-    async def shutdown() -> None:
-        await close_redis_pool()
-        await close_mq_connection()
-        logger.info("Stock Bot API stopped")
-
     @app.get("/health", tags=["health"])
     async def health() -> dict:
         return {
@@ -63,6 +69,7 @@ def create_app() -> FastAPI:
             "env": settings.app_env,
             "version": settings.app_version,
             "commit": settings.app_commit,
+            "branch": settings.app_branch,
         }
 
     return app

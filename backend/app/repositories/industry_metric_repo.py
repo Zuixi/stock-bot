@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime
 from functools import partial
 from typing import Any, cast
@@ -170,3 +171,38 @@ async def touch_ingest_state(
     if (state := await get_ingest_state(db, industry_key, source)) is not None:
         state.last_checked_at = last_checked_at
         await db.flush()
+
+
+async def fetch_market_metric_series(
+    db: DB, metric_keys: Sequence[str], *, start_date: date
+) -> list[Any]:
+    """SSOT market-scope series query (hardcodes industry_key='market' and stock_id == 0)."""
+    if not metric_keys:
+        return []
+    q = (
+        select(IM.metric_key, IM.period, IM.value, IM.caliber_version, IM.extra)
+        .where(
+            IM.industry_key == "market",
+            IM.stock_id == 0,
+            IM.metric_key.in_(metric_keys),
+            IM.period >= start_date,
+        )
+        .order_by(IM.period.asc())
+    )
+    return list((await db.execute(q)).all())
+
+
+async def fetch_latest_market_metric_value(db: DB, metric_key: str) -> Any | None:
+    """SSOT latest market-scope scalar value (hardcodes industry_key='market' and stock_id == 0)."""
+    q = (
+        select(IM.value)
+        .where(
+            IM.industry_key == "market",
+            IM.stock_id == 0,
+            IM.metric_key == metric_key,
+            IM.value.is_not(None),
+        )
+        .order_by(desc(IM.period))
+        .limit(1)
+    )
+    return (await db.execute(q)).scalar_one_or_none()

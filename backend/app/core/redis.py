@@ -1,8 +1,9 @@
 """Redis client and graceful JSON cache helper."""
 
 import logging
+import uuid
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, cast
 
 import orjson
 import redis
@@ -32,6 +33,12 @@ async def close_redis_pool() -> None:
 
 async def get_redis() -> AsyncGenerator[Redis, None]:
     yield await get_redis_pool()
+
+
+_RELEASE_LOCK_LUA = (
+    'if redis.call("get", KEYS[1]) == ARGV[1] then '
+    'return redis.call("del", KEYS[1]) else return 0 end'
+)
 
 
 class CacheClient:
@@ -88,3 +95,27 @@ class CacheClient:
             return bool(await self._redis.exists(key))
         except _REDIS_ERR:
             return False
+
+    async def acquire_lock(self, key: str, ttl: int = 15) -> str | None:
+        """Acquire a best-effort distributed lock; returns token on success or None."""
+        token = uuid.uuid4().hex
+        try:
+            acquired = await self._redis.set(key, token, nx=True, ex=ttl)
+            return token if acquired else None
+        except _REDIS_ERR:
+            logger.warning("Distributed lock acquire skipped for key %s", key)
+            return None
+
+    async def release_lock(self, key: str, token: str) -> None:
+        """Release distributed lock only if owned by token (fail-safe on Redis error)."""
+        try:
+            if hasattr(self._redis, "eval"):
+                res = self._redis.eval(_RELEASE_LOCK_LUA, 1, key, token)
+                if hasattr(res, "__await__"):
+                    await cast(Any, res)
+            else:
+                cur = await self._redis.get(key)
+                if cur == token:
+                    await self._redis.delete(key)
+        except _REDIS_ERR:
+            logger.warning("Distributed lock release skipped for key %s", key)
