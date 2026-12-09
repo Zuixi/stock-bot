@@ -72,7 +72,11 @@ export const ROUTES: AppRoute[] = [
   { key: "macro", path: "/macro", kind: "page", component: "MacroPage", isPlaceholder: true, parent: "main" },
   { key: "valuegraph", path: "/valuegraph", kind: "page", component: "ValueGraphPage", isPlaceholder: true, parent: "main" },
   { key: "strategy", path: "/strategy", kind: "page", component: "StrategyPage", isPlaceholder: true, parent: "main" },
-  { key: "risk", path: "/risk", kind: "page", component: "RiskPage", isPlaceholder: true, parent: "main" },
+  { key: "risk", path: "/risk", kind: "page", component: "RiskPage", requiresAuth: true, parent: "main" },
+  { key: "risk-positions", path: "/risk/positions", kind: "page", component: "RiskPage", requiresAuth: true, parent: "main" },
+  { key: "risk-portfolio", path: "/risk/portfolio", kind: "page", component: "RiskPage", requiresAuth: true, parent: "main" },
+  { key: "risk-systemic", path: "/risk/systemic", kind: "page", component: "RiskPage", requiresAuth: true, parent: "main" },
+  { key: "risk-rules", path: "/risk/rules", kind: "page", component: "RiskPage", requiresAuth: true, parent: "main" },
   { key: "trade", path: "/trade", kind: "page", component: "TradePage", isPlaceholder: true, parent: "main" },
   { key: "search", path: "/search", kind: "page", component: "SearchPage", isPlaceholder: true, parent: "main" },
   { key: "me", path: "/me", kind: "page", component: "MePage", requiresAuth: true, parent: "main" },
@@ -161,4 +165,12 @@ export const NEWS_MODULE_TREE: NavNode[] = [
       { key: "news-my-arch", title: "已归档", path: "/news?status=archived" },
     ],
   },
+];
+
+export const RISK_MODULE_TREE: NavNode[] = [
+  { key: "risk-overview", title: "风控驾驶舱", path: "/risk" },
+  { key: "risk-positions", title: "个股防线台账", path: "/risk/positions" },
+  { key: "risk-portfolio", title: "组合暴露与压测", path: "/risk/portfolio" },
+  { key: "risk-systemic", title: "系统性风险预案", path: "/risk/systemic" },
+  { key: "risk-rules", title: "规则引擎与审计", path: "/risk/rules" },
 ];

@@ -235,7 +235,7 @@
 > **另有 7 条保留**（语义未变，**不是 redirect、不在上面 7 条内**）：spec §S0.2 表原有的 **3 条**——`/market`、`/market/industry/:level1Code`（spec 写作 `/market/industry/:l1`）、`/market/industry/:level1Code/:level2Code`（spec 写作 `/market/industry/:l1/:l2`）——**加上 Ruling 8 补入的 2 条**：`/`（landing）与 `/login`（这两条 spec 表未列，因语义未变而补为「保留（语义未变）」）——**加上 Ruling 30 退回的 2 条**：`/market/hot-sectors/:category`、`/market/concept/:boardCode`（它们今天就有真页面，不 redirect）。
 > 合计 **3 + 2 + 2 = 7**（= §4 表 `保留` 行数 = `14 − 7`）。
 
-### S1.x 新增路由的登记（Ruling 56.1；**共 16 条**）
+### S1.x 新增路由的登记（Ruling 56.1；**共 20 条**）
 
 上面两块（14 条旧路由表 + 「新目标路由的建立归属」）是 **S0.2 冻结**的结果，**不因 Wave 1 新增页面而改**。Wave 1 起新增的**真功能页**（不是 redirect、不是占位）登记在本表，与旧表块**同级**——它们同样受「§4 是唯一登记处」约束：
 
@@ -257,8 +257,12 @@
 | `/news/flash` | page | 需登录 | 资讯 · 7×24 财经新闻快讯 |
 | `/news/dragon-tiger` | page | 需登录 | 资讯 · 龙虎榜资金看板 |
 | `/news/block-trades` | page | 需登录 | 资讯 · 大宗交易折溢价看板 |
+| `/risk/positions` | page | 需登录 | 风险管理 · 个股防线台账（三线合一止损/红线/MCR/DTL） |
+| `/risk/portfolio` | page | 需登录 | 风险管理 · 组合暴露与压测（What-If/行业集中度/相关性/压力测试） |
+| `/risk/systemic` | page | 需登录 | 风险管理 · 系统性风险预案（市场状态机/流动性/黑天鹅/Playbook） |
+| `/risk/rules` | page | 需登录 | 风险管理 · 规则引擎与审计（风控阈值配置/90日违纪成本台账） |
 
-> **S1.x 新增路由共 16 条**：`/market/global` · `/market/industry/:level1Code/:level2Code/:level3Code` · `/market/heatmap` · `/market/data-sources` · `/market/sentiment/:metric` · `/market/rankings/:key` · `/market/regulatory` · `/admin/users` · `/change-password` · `/watchlist`。其中 `/market/heatmap` 是 S1.5 落地时从「占位前置」兑现来的（Task 5 的 §5.2 占位范围已经给它留了位置），S1.3 / S1.4 / S1.6 三条是各自任务新开的真页面，`/market/data-sources` 是 **Phase 1（前端设计整改 §W2.1）** 为「数据版图」新开的独立页，`/market/sentiment/:metric` 是 2026-10-18 情绪指标历史追踪页，`/market/regulatory` 是 2026-10-20 监管异动雷达，后两条是 **PR #15（邀请制开户与管理台）** 带进来的（合并时补登记：主 checkout 那版的路由是手写 `<Route>` JSX，本仓库以 `route-manifest.ts` 为唯一真相，故必须落到本表与清单两处）。
+> **S1.x 新增路由共 20 条**：`/market/global` · `/market/industry/:level1Code/:level2Code/:level3Code` · `/market/heatmap` · `/market/data-sources` · `/market/sentiment/:metric` · `/market/rankings/:key` · `/market/regulatory` · `/admin/users` · `/change-password` · `/watchlist`。其中 `/market/heatmap` 是 S1.5 落地时从「占位前置」兑现来的（Task 5 的 §5.2 占位范围已经给它留了位置），S1.3 / S1.4 / S1.6 三条是各自任务新开的真页面，`/market/data-sources` 是 **Phase 1（前端设计整改 §W2.1）** 为「数据版图」新开的独立页，`/market/sentiment/:metric` 是 2026-10-18 情绪指标历史追踪页，`/market/regulatory` 是 2026-10-20 监管异动雷达，后两条是 **PR #15（邀请制开户与管理台）** 带进来的（合并时补登记：主 checkout 那版的路由是手写 `<Route>` JSX，本仓库以 `route-manifest.ts` 为唯一真相，故必须落到本表与清单两处）。
 >
 > **这 10 条不进上面两块**：它们既不在 14 条旧路由表里（那是 S0.2 的冻结清单），也不在「新目标路由的建立归属」8 行里（那一表的定义是「服务的旧路由的 redirect 目标」，本表各条不服务任何 redirect）。因此**旧表块的净效果算术 `7 = 1+2+2+2` 与 `7 = 3+2+2` 随之更新**（2026-11-18 `/watchlist` 升回真页面）——Ruling 56.1 只要求「真路由在契约里可见」，不要求把新页面塞进旧路由的代数式。`frontend/scripts/check-routes.mjs` 对本表做**双向比对**（表 ↔ 清单路径集合 + 声明的条数），不再是只写在 `ALLOWED_EXTRA` 白名单里。
 
