@@ -26,6 +26,14 @@ echo; echo "== [3/4] 文档与契约门禁 =="
 [ -n "$MD" ] && { grep -q '^docs/Changelog.md$' <<< "$MD" && ok "Changelog 已在改动集中" || warn "改动涉及 .md 但未触及 docs/Changelog.md"; }
 bash scripts/doc_gate.sh > /tmp/doc_gate.out 2>&1 && ok "doc_gate 通过（$(grep -c '✔' /tmp/doc_gate.out) 项）" || { fail "doc_gate 未通过"; grep '✘' /tmp/doc_gate.out | head -20; }
 (cd backend && uv run python scripts/check_metric_dictionary.py > /tmp/metric_dict.out 2>&1) && ok "metric dictionary 一致" || { fail "metric dictionary 漂移"; tail -10 /tmp/metric_dict.out; }
+if [ ! -d "backend/.venv" ]; then
+  warn "未找到 backend/.venv，跳过 OpenAPI<->TS 契约门禁"
+elif (cd backend && uv run python ../scripts/check_openapi_ts_contract.py > /tmp/openapi_ts.out 2>&1); then
+  ok "$(tail -1 /tmp/openapi_ts.out)"
+else
+  fail "OpenAPI<->TS 契约门禁未通过"
+  tail -20 /tmp/openapi_ts.out
+fi
 fe_check() {
   local out="/tmp/fe_${1//:/_}.out"
   if ! command -v node >/dev/null 2>&1; then warn "未找到 node，跳过 $1"
