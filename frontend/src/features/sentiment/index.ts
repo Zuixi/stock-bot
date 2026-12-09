@@ -8,3 +8,8 @@ export { CompositeTrendChart, type TrendRange, type BenchmarkOverlay } from "./c
 export type { TrackedMetricTarget } from "./components/MetricTrackDrawer";
 export { SentimentExecutiveStrip } from "./components/SentimentExecutiveStrip";
 export { SentimentQuantLab } from "./components/SentimentQuantLab";
+export { SentimentSectionGuard } from "./components/SentimentSectionGuard";
+export { MarketOverviewView } from "./components/MarketOverviewView";
+export { MarketMetricsView } from "./components/MarketMetricsView";
+export { useSentimentWorkbenchData, type SentimentScopeMode } from "./hooks/useSentimentWorkbenchData";
+export { prefetchSentimentNavPath } from "./prefetch";

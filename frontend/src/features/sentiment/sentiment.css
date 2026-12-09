@@ -417,6 +417,17 @@ html { scrollbar-gutter: stable; }
   padding: 6px 10px; margin-bottom: 10px; border: 1px dashed var(--border); border-radius: 6px;
 }
 
+/* Section Error Isolation Card */
+.sent-error-card {
+  background: var(--bg-panel); border: 1px solid var(--regime-hot); border-radius: 8px;
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;
+}
+.sent-error-card__head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.sent-error-card__title { font-size: 13px; font-weight: 600; color: var(--regime-hot); }
+.sent-error-card__msg { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
+
 @media (max-width: 1280px) {
   .sent-dim-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sent-hero__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
