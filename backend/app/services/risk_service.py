@@ -66,9 +66,7 @@ async def _load_stock_names(db: AsyncSession, symbols: list[str]) -> dict[str, s
     return {sym: name for sym, name in rows if name}
 
 
-async def get_portfolio_readonly(
-    db: AsyncSession, user_id: uuid.UUID | str
-) -> sr.RiskPortfolioOut:
+async def get_portfolio_readonly(db: AsyncSession, user_id: uuid.UUID | str) -> sr.RiskPortfolioOut:
     uid = _to_uuid(user_id)
     stmt = (
         select(RiskPortfolio)
@@ -91,9 +89,7 @@ async def get_portfolio_readonly(
     return _portfolio_to_out(pf, rules, names)
 
 
-async def _get_or_create_portfolio(
-    db: AsyncSession, user_id: uuid.UUID | str
-) -> RiskPortfolio:
+async def _get_or_create_portfolio(db: AsyncSession, user_id: uuid.UUID | str) -> RiskPortfolio:
     uid = _to_uuid(user_id)
     stmt = (
         select(RiskPortfolio)
@@ -395,9 +391,7 @@ async def _load_watchlist_symbols(db: AsyncSession, user_id: uuid.UUID | str) ->
     return [_norm_symbol(item.symbol) for item in wl.items]
 
 
-async def _load_latest_prices_for_symbols(
-    db: AsyncSession, symbols: list[str]
-) -> dict[str, float]:
+async def _load_latest_prices_for_symbols(db: AsyncSession, symbols: list[str]) -> dict[str, float]:
     if not symbols:
         return {}
     stocks = (await db.execute(select(Stock).where(Stock.symbol.in_(symbols)))).scalars().all()
@@ -417,8 +411,7 @@ async def _load_latest_prices_for_symbols(
         await db.execute(
             select(DailyQuote.stock_id, DailyQuote.close).join(
                 subq,
-                (DailyQuote.stock_id == subq.c.stock_id)
-                & (DailyQuote.trade_date == subq.c.max_dt),
+                (DailyQuote.stock_id == subq.c.stock_id) & (DailyQuote.trade_date == subq.c.max_dt),
             )
         )
     ).all()
@@ -572,12 +565,18 @@ async def _load_red_flags(
     try:
         async with db.begin_nested():
             pledge_rows = (
-                await db.execute(
-                    select(CompanyPledgeStat)
-                    .where(CompanyPledgeStat.stock_id.in_(stock_ids))
-                    .order_by(CompanyPledgeStat.stock_id.asc(), CompanyPledgeStat.end_date.desc())
+                (
+                    await db.execute(
+                        select(CompanyPledgeStat)
+                        .where(CompanyPledgeStat.stock_id.in_(stock_ids))
+                        .order_by(
+                            CompanyPledgeStat.stock_id.asc(), CompanyPledgeStat.end_date.desc()
+                        )
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             seen_p: set[int] = set()
             for p_row in pledge_rows:
                 if p_row.stock_id in seen_p:
@@ -601,14 +600,18 @@ async def _load_red_flags(
     try:
         async with db.begin_nested():
             audit_rows = (
-                await db.execute(
-                    select(CompanyAuditOpinion)
-                    .where(CompanyAuditOpinion.stock_id.in_(stock_ids))
-                    .order_by(
-                        CompanyAuditOpinion.stock_id.asc(), CompanyAuditOpinion.end_date.desc()
+                (
+                    await db.execute(
+                        select(CompanyAuditOpinion)
+                        .where(CompanyAuditOpinion.stock_id.in_(stock_ids))
+                        .order_by(
+                            CompanyAuditOpinion.stock_id.asc(), CompanyAuditOpinion.end_date.desc()
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             seen_a: set[int] = set()
             for a_row in audit_rows:
                 if a_row.stock_id in seen_a:
@@ -639,14 +642,18 @@ async def _load_red_flags(
                     + [f"{sym}.BJ" for sym in meta]
                 )
                 unlock_rows = (
-                    await db.execute(
-                        select(ShareFloat).where(
-                            ShareFloat.ts_code.in_(ts_codes),
-                            ShareFloat.float_date >= ref_dt,
-                            ShareFloat.float_date <= hi_dt,
+                    (
+                        await db.execute(
+                            select(ShareFloat).where(
+                                ShareFloat.ts_code.in_(ts_codes),
+                                ShareFloat.float_date >= ref_dt,
+                                ShareFloat.float_date <= hi_dt,
+                            )
                         )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for u_row in unlock_rows:
                     if u_row.float_ratio is not None and u_row.float_ratio >= 5.0:
                         sym = _norm_symbol(u_row.ts_code)
@@ -668,15 +675,19 @@ async def _load_red_flags(
             ref_dt = as_of or today_sh()
             lo_dt = ref_dt - timedelta(days=60)
             earn_rows = (
-                await db.execute(
-                    select(CompanyEarningsEvent)
-                    .where(
-                        CompanyEarningsEvent.stock_id.in_(stock_ids),
-                        CompanyEarningsEvent.ann_date >= lo_dt,
+                (
+                    await db.execute(
+                        select(CompanyEarningsEvent)
+                        .where(
+                            CompanyEarningsEvent.stock_id.in_(stock_ids),
+                            CompanyEarningsEvent.ann_date >= lo_dt,
+                        )
+                        .order_by(CompanyEarningsEvent.ann_date.desc())
                     )
-                    .order_by(CompanyEarningsEvent.ann_date.desc())
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             seen_e: set[int] = set()
             neg_types = {"预减", "首亏", "续亏", "略减", "不确定"}
             for e_row in earn_rows:
@@ -865,12 +876,16 @@ async def get_dashboard(
     # Map today's resolved actions by (rule_key, symbol)
     today = today_sh()
     resolved_rows = (
-        await db.execute(
-            select(RiskAuditLog)
-            .where(RiskAuditLog.user_id == uid, RiskAuditLog.trigger_date == today)
-            .order_by(RiskAuditLog.created_at.desc(), RiskAuditLog.id.desc())
+        (
+            await db.execute(
+                select(RiskAuditLog)
+                .where(RiskAuditLog.user_id == uid, RiskAuditLog.trigger_date == today)
+                .order_by(RiskAuditLog.created_at.desc(), RiskAuditLog.id.desc())
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     resolved_map: dict[tuple[str, str], str] = {}
     for r in resolved_rows:
         key = (r.rule_key, r.symbol or "")
@@ -1235,9 +1250,7 @@ async def get_systemic_risk(db: AsyncSession) -> sr.SystemicRiskOut:
         turnover_pctile=None,
         limit_down_count=sent_row.dt_count if sent_row else None,
         limit_up_count=(
-            sent_row.zt_count
-            if sent_row
-            else (breadth_row.limit_up_count if breadth_row else None)
+            sent_row.zt_count if sent_row else (breadth_row.limit_up_count if breadth_row else None)
         ),
         broken_rate=(
             round(sent_row.broken_rate, 2)
@@ -1251,17 +1264,19 @@ async def get_systemic_risk(db: AsyncSession) -> sr.SystemicRiskOut:
     try:
         async with db.begin_nested():
             c_rows = (
-                await db.execute(
-                    select(ContentItem).order_by(ContentItem.published_at.desc()).limit(6)
+                (
+                    await db.execute(
+                        select(ContentItem).order_by(ContentItem.published_at.desc()).limit(6)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             for ci in c_rows:
                 title = str(getattr(ci, "title", "") or "")
                 sev: Literal["crit", "warn", "info"] = (
                     "crit"
-                    if any(
-                        k in title for k in ("退市", "暴跌", "立案", "违约", "停牌", "风险警示")
-                    )
+                    if any(k in title for k in ("退市", "暴跌", "立案", "违约", "停牌", "风险警示"))
                     else "warn"
                 )
                 pub_at = getattr(ci, "published_at", None)
@@ -1482,23 +1497,31 @@ async def list_audit_logs(
 ) -> sr.RiskAuditSummaryOut:
     uid = _to_uuid(user_id)
     rows = (
-        await db.execute(
-            select(RiskAuditLog)
-            .where(RiskAuditLog.user_id == uid)
-            .order_by(RiskAuditLog.created_at.desc(), RiskAuditLog.id.desc())
-            .limit(limit)
+        (
+            await db.execute(
+                select(RiskAuditLog)
+                .where(RiskAuditLog.user_id == uid)
+                .order_by(RiskAuditLog.created_at.desc(), RiskAuditLog.id.desc())
+                .limit(limit)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     cutoff = today_sh() - timedelta(days=90)
     rows_90d = (
-        await db.execute(
-            select(RiskAuditLog).where(
-                RiskAuditLog.user_id == uid,
-                RiskAuditLog.trigger_date >= cutoff,
+        (
+            await db.execute(
+                select(RiskAuditLog).where(
+                    RiskAuditLog.user_id == uid,
+                    RiskAuditLog.trigger_date >= cutoff,
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     all_syms = list({r.symbol for r in (*rows, *rows_90d) if r.symbol})
     names = await _load_stock_names(db, all_syms)
@@ -1514,12 +1537,8 @@ async def list_audit_logs(
         pf = await get_portfolio_readonly(db, uid)
         shares_by_sym = {p.symbol: p.shares for p in pf.positions}
 
-    out_items = [
-        _audit_to_out(r, names, quote_series, latest_px, shares_by_sym) for r in rows
-    ]
-    out_90d = [
-        _audit_to_out(r, names, quote_series, latest_px, shares_by_sym) for r in rows_90d
-    ]
+    out_items = [_audit_to_out(r, names, quote_series, latest_px, shares_by_sym) for r in rows]
+    out_90d = [_audit_to_out(r, names, quote_series, latest_px, shares_by_sym) for r in rows_90d]
 
     overrides_90d = [r for r in out_90d if r.action == "override"]
     executed_90d = [r for r in out_90d if r.action == "execute"]

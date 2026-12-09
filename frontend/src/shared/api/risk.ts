@@ -476,4 +476,3 @@ export function fmtRiskPrice(val: number | null | undefined): string {
   if (val == null || Number.isNaN(val)) return "—";
   return `¥${val.toFixed(2)}`;
 }
-

@@ -87,9 +87,7 @@ def _static_jwks(rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str]) 
     jwks_client.set_static_key(kid, pub)
 
 
-def _make_jwt(
-    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str], user_id: str
-) -> str:
+def _make_jwt(rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str], user_id: str) -> str:
     priv, _pub, kid = rsa_key_pair
     now = int(time.time())
     payload = {
@@ -429,8 +427,16 @@ async def test_risk_all_14_endpoints_contract_mocked(
             r1 = await ac.get("/api/v1/risk/portfolio", headers=hdr)
             assert r1.status_code == 200
             assert set(r1.json()["positions"][0].keys()) >= {
-                "id", "symbol", "name", "shares", "cost_price",
-                "fixed_stop_pct", "atr_multiplier", "custom_stop_price", "notes", "updated_at",
+                "id",
+                "symbol",
+                "name",
+                "shares",
+                "cost_price",
+                "fixed_stop_pct",
+                "atr_multiplier",
+                "custom_stop_price",
+                "notes",
+                "updated_at",
             }
 
             r2 = await ac.put("/api/v1/risk/portfolio", json={"cash": 100000.0}, headers=hdr)
@@ -443,9 +449,7 @@ async def test_risk_all_14_endpoints_contract_mocked(
             )
             assert r3.status_code == 201
 
-            r4 = await ac.patch(
-                "/api/v1/risk/positions/600519", json={"shares": 200}, headers=hdr
-            )
+            r4 = await ac.patch("/api/v1/risk/positions/600519", json={"shares": 200}, headers=hdr)
             assert r4.status_code == 200
 
             r5 = await ac.delete("/api/v1/risk/positions/600519", headers=hdr)
@@ -463,46 +467,115 @@ async def test_risk_all_14_endpoints_contract_mocked(
             assert r7.status_code == 200
             dj = r7.json()
             assert set(dj["portfolio_meta"].keys()) == {
-                "id", "name", "total_nav", "market_value", "cash", "position_pct",
-                "peak_nav", "current_drawdown_pct", "recovery_needed_pct", "position_count",
+                "id",
+                "name",
+                "total_nav",
+                "market_value",
+                "cash",
+                "position_pct",
+                "peak_nav",
+                "current_drawdown_pct",
+                "recovery_needed_pct",
+                "position_count",
             }
             assert set(dj["glidepath"].keys()) == {
-                "current_tier", "current_tier_label", "max_position_pct",
-                "single_cap_pct", "overweight_pct", "tiers",
+                "current_tier",
+                "current_tier_label",
+                "max_position_pct",
+                "single_cap_pct",
+                "overweight_pct",
+                "tiers",
             }
             assert dj["glidepath"]["tiers"][0]["level"] == "normal"
             assert set(dj["kpis"].keys()) == {
-                "risk_budget_used_pct", "annualized_vol_pct", "vol_budget_pct",
-                "var_95_yuan", "var_95_pct", "cvar_95_yuan", "cvar_95_pct",
-                "var_99_yuan", "var_99_pct", "portfolio_beta", "effective_n",
-                "weighted_dtl_days", "override_count_90d", "override_cost_90d_yuan",
-                "insufficient_history", "missing_reason",
+                "risk_budget_used_pct",
+                "annualized_vol_pct",
+                "vol_budget_pct",
+                "var_95_yuan",
+                "var_95_pct",
+                "cvar_95_yuan",
+                "cvar_95_pct",
+                "var_99_yuan",
+                "var_99_pct",
+                "portfolio_beta",
+                "effective_n",
+                "weighted_dtl_days",
+                "override_count_90d",
+                "override_cost_90d_yuan",
+                "insufficient_history",
+                "missing_reason",
             }
             assert set(dj["market_regime"].keys()) == {
-                "state", "since", "streak_days", "sentiment_pctile", "available",
+                "state",
+                "since",
+                "streak_days",
+                "sentiment_pctile",
+                "available",
             }
             assert set(dj["breaches"][0].keys()) == {
-                "id", "rule_key", "rule_label", "severity", "symbol", "name",
-                "detail", "suggestion", "trigger_price", "resolved_action",
+                "id",
+                "rule_key",
+                "rule_label",
+                "severity",
+                "symbol",
+                "name",
+                "detail",
+                "suggestion",
+                "trigger_price",
+                "resolved_action",
             }
             assert set(dj["underwater_series"][0].keys()) == {
-                "trade_date", "nav_index", "drawdown_pct",
+                "trade_date",
+                "nav_index",
+                "drawdown_pct",
             }
             assert set(dj["positions"][0].keys()) >= {
-                "symbol", "name", "exchange", "sw_l1", "shares", "cost_price", "latest_price",
-                "market_value", "pnl_yuan", "pnl_pct", "weight_pct", "cap_pct", "atr_20",
-                "atr_pct", "ma20", "fixed_stop_pct", "atr_multiplier", "fixed_stop_price",
-                "atr_stop_price", "tech_stop_price", "custom_stop_price", "effective_stop_price",
-                "stop_source", "stop_buffer_pct", "max_stop_loss_yuan", "mcr_pct", "beta",
-                "dtl_days", "sample_days", "red_flags",
+                "symbol",
+                "name",
+                "exchange",
+                "sw_l1",
+                "shares",
+                "cost_price",
+                "latest_price",
+                "market_value",
+                "pnl_yuan",
+                "pnl_pct",
+                "weight_pct",
+                "cap_pct",
+                "atr_20",
+                "atr_pct",
+                "ma20",
+                "fixed_stop_pct",
+                "atr_multiplier",
+                "fixed_stop_price",
+                "atr_stop_price",
+                "tech_stop_price",
+                "custom_stop_price",
+                "effective_stop_price",
+                "stop_source",
+                "stop_buffer_pct",
+                "max_stop_loss_yuan",
+                "mcr_pct",
+                "beta",
+                "dtl_days",
+                "sample_days",
+                "red_flags",
             }
             assert dj["positions"][0]["stop_source"] == "ma20"
             assert set(dj["positions"][0]["red_flags"][0].keys()) == {"level", "code", "label"}
             assert set(dj["sector_exposures"][0].keys()) == {
-                "sector", "weight_pct", "cap_pct", "breached", "symbols",
+                "sector",
+                "weight_pct",
+                "cap_pct",
+                "breached",
+                "symbols",
             }
             assert set(dj["correlation"].keys()) == {
-                "symbols", "names", "matrix", "high_corr_pairs", "window_days",
+                "symbols",
+                "names",
+                "matrix",
+                "high_corr_pairs",
+                "window_days",
             }
 
             # 8: What-if
@@ -513,25 +586,58 @@ async def test_risk_all_14_endpoints_contract_mocked(
             )
             assert r8.status_code == 200
             assert set(r8.json().keys()) >= {
-                "symbol", "name", "latest_price", "planned_amount_yuan", "planned_shares",
-                "atr_20", "atr_stop_price", "atr_suggested_amount_yuan", "atr_suggested_shares",
-                "risk_per_share", "planned_risk_yuan", "risk_budget_yuan", "pre_weight_pct",
-                "post_weight_pct", "single_cap_pct", "sector", "pre_sector_pct",
-                "post_sector_pct", "sector_cap_pct", "pre_var_95_yuan", "post_var_95_yuan",
-                "var_delta_yuan", "max_corr_symbol", "max_corr_name", "max_corr_value",
-                "verdict", "checks", "missing_reason",
+                "symbol",
+                "name",
+                "latest_price",
+                "planned_amount_yuan",
+                "planned_shares",
+                "atr_20",
+                "atr_stop_price",
+                "atr_suggested_amount_yuan",
+                "atr_suggested_shares",
+                "risk_per_share",
+                "planned_risk_yuan",
+                "risk_budget_yuan",
+                "pre_weight_pct",
+                "post_weight_pct",
+                "single_cap_pct",
+                "sector",
+                "pre_sector_pct",
+                "post_sector_pct",
+                "sector_cap_pct",
+                "pre_var_95_yuan",
+                "post_var_95_yuan",
+                "var_delta_yuan",
+                "max_corr_symbol",
+                "max_corr_name",
+                "max_corr_value",
+                "verdict",
+                "checks",
+                "missing_reason",
             }
 
             # 9-10: Stress Test
             r9 = await ac.get("/api/v1/risk/stress-test", headers=hdr)
             assert r9.status_code == 200
             assert set(r9.json().keys()) == {
-                "as_of", "source", "total_nav", "scenarios", "unavailable_notes",
+                "as_of",
+                "source",
+                "total_nav",
+                "scenarios",
+                "unavailable_notes",
             }
             assert set(r9.json()["scenarios"][0].keys()) == {
-                "key", "name", "description", "index_shock_pct", "estimated_pnl_yuan",
-                "estimated_pnl_pct", "post_nav", "post_drawdown_pct", "post_tier",
-                "post_tier_label", "top_impacts",
+                "key",
+                "name",
+                "description",
+                "index_shock_pct",
+                "estimated_pnl_yuan",
+                "estimated_pnl_pct",
+                "post_nav",
+                "post_drawdown_pct",
+                "post_tier",
+                "post_tier_label",
+                "top_impacts",
             }
 
             r10 = await ac.post(
@@ -545,19 +651,34 @@ async def test_risk_all_14_endpoints_contract_mocked(
             r11 = await ac.get("/api/v1/risk/systemic", headers=hdr)
             assert r11.status_code == 200
             assert set(r11.json().keys()) == {
-                "as_of", "market_regime", "sentiment", "liquidity",
-                "black_swan_events", "recommended_playbook_key", "playbooks",
+                "as_of",
+                "market_regime",
+                "sentiment",
+                "liquidity",
+                "black_swan_events",
+                "recommended_playbook_key",
+                "playbooks",
             }
 
             # 12: Rules
             r12 = await ac.get("/api/v1/risk/rules", headers=hdr)
             assert r12.status_code == 200
             assert set(r12.json().keys()) == {
-                "id", "max_single_position_pct", "max_sector_pct", "dd_warn_pct",
-                "dd_defense_pct", "dd_halt_pct", "default_fixed_stop_pct",
-                "default_atr_multiplier", "corr_warn_threshold", "min_dtl_days_warn",
-                "vol_budget_pct", "enforce_hard_block", "enable_unlock_alert",
-                "enable_regulatory_alert", "updated_at",
+                "id",
+                "max_single_position_pct",
+                "max_sector_pct",
+                "dd_warn_pct",
+                "dd_defense_pct",
+                "dd_halt_pct",
+                "default_fixed_stop_pct",
+                "default_atr_multiplier",
+                "corr_warn_threshold",
+                "min_dtl_days_warn",
+                "vol_budget_pct",
+                "enforce_hard_block",
+                "enable_unlock_alert",
+                "enable_regulatory_alert",
+                "updated_at",
             }
             r12_put = await ac.put(
                 "/api/v1/risk/rules", json={"max_single_position_pct": 15.0}, headers=hdr
@@ -568,13 +689,27 @@ async def test_risk_all_14_endpoints_contract_mocked(
             r13 = await ac.get("/api/v1/risk/audit", headers=hdr)
             assert r13.status_code == 200
             assert set(r13.json().keys()) == {
-                "window_days", "override_count_90d", "executed_count_90d",
-                "override_cost_90d_yuan", "logs",
+                "window_days",
+                "override_count_90d",
+                "executed_count_90d",
+                "override_cost_90d_yuan",
+                "logs",
             }
             assert set(r13.json()["logs"][0].keys()) == {
-                "id", "created_at", "rule_key", "rule_label", "symbol", "name",
-                "action", "reason", "trigger_price", "price_5d", "price_10d",
-                "impact_5d_yuan", "impact_10d_yuan", "override_cost_yuan",
+                "id",
+                "created_at",
+                "rule_key",
+                "rule_label",
+                "symbol",
+                "name",
+                "action",
+                "reason",
+                "trigger_price",
+                "price_5d",
+                "price_10d",
+                "impact_5d_yuan",
+                "impact_10d_yuan",
+                "override_cost_yuan",
             }
 
             r14 = await ac.post(
@@ -674,9 +809,7 @@ async def test_audit_5d_10d_override_cost_calculation() -> None:
         created_at=datetime.now(UTC),
     )
     # 12 trading days after trig_dt: 5th day = 95.0, 10th day = 90.0
-    series = {
-        "600519": [(trig_dt + timedelta(days=i + 1), 100.0 - (i + 1)) for i in range(12)]
-    }
+    series = {"600519": [(trig_dt + timedelta(days=i + 1), 100.0 - (i + 1)) for i in range(12)]}
     out = rsvc._audit_to_out(
         row,
         names={"600519": "贵州茅台"},

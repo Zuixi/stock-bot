@@ -70,9 +70,7 @@ def upgrade() -> None:
         sa.CheckConstraint("cost_price > 0", name="ck_risk_position_cost_pos"),
         sa.ForeignKeyConstraint(["portfolio_id"], ["risk_portfolios.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint(
-            "portfolio_id", "symbol", name="uq_risk_position_portfolio_symbol"
-        ),
+        sa.UniqueConstraint("portfolio_id", "symbol", name="uq_risk_position_portfolio_symbol"),
     )
     op.create_index("idx_risk_positions_portfolio_id", "risk_positions", ["portfolio_id"])
     op.create_index("idx_risk_positions_symbol", "risk_positions", ["symbol"])
@@ -112,9 +110,7 @@ def upgrade() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.CheckConstraint(
-            "severity in ('crit','warn','info')", name="ck_risk_audit_severity"
-        ),
+        sa.CheckConstraint("severity in ('crit','warn','info')", name="ck_risk_audit_severity"),
         sa.CheckConstraint(
             "action in ('executed','overridden','acknowledged')", name="ck_risk_audit_action"
         ),
@@ -123,9 +119,7 @@ def upgrade() -> None:
     op.create_index(
         "idx_risk_audit_logs_user_created", "risk_audit_logs", ["user_id", "created_at"]
     )
-    op.create_index(
-        "idx_risk_audit_logs_user_symbol", "risk_audit_logs", ["user_id", "symbol"]
-    )
+    op.create_index("idx_risk_audit_logs_user_symbol", "risk_audit_logs", ["user_id", "symbol"])
 
 
 def downgrade() -> None:

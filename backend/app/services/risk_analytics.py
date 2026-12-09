@@ -104,9 +104,7 @@ class RiskRules:
 def merge_rules(raw: dict[str, Any] | None) -> RiskRules:
     if not raw:
         return RiskRules()
-    max_single = float(
-        raw.get("max_single_position_pct", raw.get("single_position_cap_pct", 20.0))
-    )
+    max_single = float(raw.get("max_single_position_pct", raw.get("single_position_cap_pct", 20.0)))
     max_sector = float(raw.get("max_sector_pct", raw.get("single_sector_cap_pct", 30.0)))
     dd_warn = float(raw.get("dd_warn_pct", 5.0))
     dd_defense = float(raw.get("dd_defense_pct", 8.0))
@@ -764,9 +762,7 @@ def compute_portfolio_risk(
             custom_stop_price=p.custom_stop_price,
         )
         max_stop_loss_yuan = (
-            round((lp - stop_res.effective_stop_price) * p.shares, 2)
-            if lp is not None
-            else None
+            round((lp - stop_res.effective_stop_price) * p.shares, 2) if lp is not None else None
         )
         stock_beta = compute_beta(stock_returns[p.symbol], bench_returns)
         amts = [q.amount for q in qs[-20:] if q.amount is not None and q.amount > 0]
@@ -907,8 +903,7 @@ def compute_portfolio_risk(
                     symbol=None,
                     name=sec,
                     detail=(
-                        f"行业「{sec}」合计占比 {sw:.2f}%，"
-                        f"超过上限 {rules.max_sector_pct:.1f}%"
+                        f"行业「{sec}」合计占比 {sw:.2f}%，超过上限 {rules.max_sector_pct:.1f}%"
                     ),
                     suggestion=f"分散「{sec}」持仓至 {rules.max_sector_pct:.1f}% 以内",
                     trigger_price=None,
@@ -1044,9 +1039,7 @@ def compute_what_if(
         if (latest_price is not None and atr_20 is not None)
         else None
     )
-    risk_per_share = (
-        round(atr_20 * atr_multiplier, 4) if atr_20 is not None else None
-    )
+    risk_per_share = round(atr_20 * atr_multiplier, 4) if atr_20 is not None else None
 
     base_nav = port_result.total_nav if port_result.total_nav > 0 else planned_amount_yuan
     cap_pct = port_result.effective_single_cap_pct
@@ -1060,9 +1053,7 @@ def compute_what_if(
             max_by_risk = (risk_budget_yuan / risk_per_share) * latest_price
             amt_s = round(min(max_by_cap, max_by_risk), 2)
             atr_suggested_amount: float | None = amt_s
-            atr_suggested_shares: int | None = int(
-                math.floor(amt_s / latest_price / 100.0) * 100
-            )
+            atr_suggested_shares: int | None = int(math.floor(amt_s / latest_price / 100.0) * 100)
             planned_risk_yuan: float | None = round(ps * risk_per_share, 2)
         else:
             stop_dist = rules.default_fixed_stop_pct / 100.0
