@@ -1,10 +1,11 @@
 """FastAPI application factory and lifecycle management."""
 
 import logging
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
@@ -60,6 +61,28 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def _observability_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        t0 = time.perf_counter()
+        response = await call_next(request)
+        dur_ms = (time.perf_counter() - t0) * 1000.0
+        metric = f"app;dur={dur_ms:.1f}"
+        existing = response.headers.get("Server-Timing")
+        response.headers["Server-Timing"] = f"{existing}, {metric}" if existing else metric
+        if dur_ms >= 500.0:
+            logger.warning(
+                "slow_request method=%s path=%s status=%d dur_ms=%.1f",
+                request.method,
+                request.url.path,
+                response.status_code,
+                dur_ms,
+            )
+        return response
+
     app.include_router(api_v1_router)
 
     @app.get("/health", tags=["health"])

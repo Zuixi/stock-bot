@@ -10,10 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.principal import Principal
 from app.core.auth.verifier import verifier
-from app.core.database import get_db
+from app.core.database import get_db, get_read_db
 from app.core.redis import CacheClient, get_redis
 
 DbDep = Annotated[AsyncSession, Depends(get_db)]
+ReadDbDep = Annotated[AsyncSession, Depends(get_read_db)]
 RedisDep = Annotated[Redis, Depends(get_redis)]
 
 

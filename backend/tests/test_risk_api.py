@@ -9,7 +9,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import asyncpg
 import jwt
@@ -23,19 +23,22 @@ from sqlalchemy import insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from app.api.deps import get_cache, get_db
+from app.api.deps import get_cache, get_db, get_read_db
 from app.api.v1 import router as api_v1_router
 from app.config import settings
 from app.core.auth.jwks import jwks_client
 from app.core.redis import CacheClient
+from app.main import create_app
 from app.models.index_daily import IndexDaily
 from app.models.quote import DailyQuote
 from app.models.risk import RiskAuditLog, RiskPortfolio, RiskPosition
 from app.models.stock import Stock
 from app.models.watchlist import UserWatchlist, UserWatchlistItem
 from app.schemas import risk as sr
+from app.services import company_analytics, red_flag_service
 from app.services import risk_analytics as ra
 from app.services import risk_service as rsvc
+from app.services.risk import dashboard_service as risk_dash_svc
 
 _DEFAULT_ASYNC = "postgresql+asyncpg://stock_user:stock_pass@localhost:5433/stock_bot_test"
 ASYNC_URL = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL") or _DEFAULT_ASYNC
@@ -119,6 +122,7 @@ def _build_mock_app() -> FastAPI:
         yield _InMemoryCache()
 
     app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_read_db] = _override_db
     app.dependency_overrides[get_cache] = _override_cache
     return app
 
@@ -847,6 +851,7 @@ async def risk_app_session() -> AsyncGenerator[tuple[FastAPI, AsyncSession], Non
             yield mem_cache
 
         app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_read_db] = _override_db
         app.dependency_overrides[get_cache] = _override_cache
 
         try:
@@ -992,3 +997,136 @@ async def test_risk_dashboard_and_audit_pg(
         assert d_wl.status_code == 200
         assert d_wl.json()["effective_source"] == "watchlist"
         assert d_wl.json()["kpis"]["insufficient_history"] is False
+
+
+# ── Cache HIT/MISS, Red-Flag SSOT Parity, and Server-Timing Tests ────────────
+
+
+@pytest.mark.asyncio
+async def test_risk_dashboard_cache_hit_miss_and_mutation_invalidation(
+    rsa_key_pair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey, str],
+) -> None:
+    app = FastAPI()
+    app.include_router(api_v1_router)
+    dummy_db = AsyncMock(spec=AsyncSession)
+    dummy_db.commit = AsyncMock()
+    shared_cache = _InMemoryCache()
+
+    async def _override_db() -> AsyncGenerator[Any, None]:
+        yield dummy_db
+
+    async def _override_cache() -> AsyncGenerator[CacheClient, None]:
+        yield shared_cache
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_read_db] = _override_db
+    app.dependency_overrides[get_cache] = _override_cache
+
+    uid = str(uuid.uuid4())
+    hdr = {"Authorization": f"Bearer {_make_jwt(rsa_key_pair, uid)}"}
+    sample_pf = sr.RiskPortfolioOut(
+        id=str(uuid.uuid4()), name="主组合", cash=100000.0, peak_nav=500000.0, positions=[]
+    )
+    sample_pos = sr.RiskPositionRecordOut(
+        id=str(uuid.uuid4()),
+        symbol="600519",
+        name="贵州茅台",
+        shares=100.0,
+        cost_price=1500.0,
+        fixed_stop_pct=8.0,
+        atr_multiplier=2.0,
+        custom_stop_price=None,
+        notes=None,
+        updated_at=datetime.now(UTC),
+    )
+    empty_res = ra.compute_portfolio_risk(
+        positions=[], cash=100000.0, peak_nav=500000.0, bench_quotes=(), rules=ra.RiskRules()
+    )
+    empty_audit = sr.RiskAuditSummaryOut(
+        window_days=90,
+        override_count_90d=0,
+        executed_count_90d=0,
+        override_cost_90d_yuan=0.0,
+        logs=[],
+    )
+    resolve_mock = AsyncMock(return_value=("empty", sample_pf, ra.RiskRules(), empty_res, []))
+    # Mock DB execute for resolved_rows query in get_dashboard
+    dummy_exec_res = MagicMock()
+    dummy_exec_res.scalars.return_value.all.return_value = []
+    dummy_db.execute = AsyncMock(return_value=dummy_exec_res)
+
+    with (
+        patch.object(risk_dash_svc, "_resolve_positions_and_analytics", resolve_mock),
+        patch.object(risk_dash_svc, "list_audit_logs", AsyncMock(return_value=empty_audit)),
+        patch.object(rsvc, "upsert_position", AsyncMock(return_value=sample_pos)),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            r1 = await ac.get("/api/v1/risk/dashboard?source=portfolio&window=250", headers=hdr)
+            assert r1.status_code == 200
+            assert r1.headers.get("X-Cache") == "MISS"
+            assert resolve_mock.await_count == 1
+
+            r2 = await ac.get("/api/v1/risk/dashboard?source=portfolio&window=250", headers=hdr)
+            assert r2.status_code == 200
+            assert r2.headers.get("X-Cache") == "HIT"
+            assert resolve_mock.await_count == 1
+
+            r_mut = await ac.post(
+                "/api/v1/risk/positions",
+                json={"symbol": "600519", "shares": 100, "cost_price": 1500.0},
+                headers=hdr,
+            )
+            assert r_mut.status_code == 201
+
+            r3 = await ac.get("/api/v1/risk/dashboard?source=portfolio&window=250", headers=hdr)
+            assert r3.status_code == 200
+            assert r3.headers.get("X-Cache") == "MISS"
+            assert resolve_mock.await_count == 2
+
+
+def test_red_flag_service_threshold_parity_with_company_analytics() -> None:
+    # Pledge: 16% -> warn (medium=1, high=0); 32% -> crit (high=1, medium=0)
+    assert red_flag_service.classify_pledge_level(14.9) is None
+    assert red_flag_service.classify_pledge_level(16.0) == "warn"
+    assert red_flag_service.classify_pledge_level(32.0) == "crit"
+    assert company_analytics.count_screener_red_flags(
+        is_financial=True,
+        ocf_to_net_profit=None,
+        debt_to_asset=None,
+        upcoming_float_90d_ratio=None,
+        pledge_ratio_pct=16.0,
+    ) == (0, 1)
+    assert company_analytics.count_screener_red_flags(
+        is_financial=True,
+        ocf_to_net_profit=None,
+        debt_to_asset=None,
+        upcoming_float_90d_ratio=None,
+        pledge_ratio_pct=32.0,
+    ) == (1, 0)
+
+    # Unlock 90d: 2% -> warn (medium=1, high=0); 6% -> crit (high=1, medium=0)
+    assert red_flag_service.classify_unlock_level(1.4) is None
+    assert red_flag_service.classify_unlock_level(2.0) == "warn"
+    assert red_flag_service.classify_unlock_level(6.0) == "crit"
+    assert company_analytics.count_screener_red_flags(
+        is_financial=True,
+        ocf_to_net_profit=None,
+        debt_to_asset=None,
+        upcoming_float_90d_ratio=2.0,
+    ) == (0, 1)
+    assert company_analytics.count_screener_red_flags(
+        is_financial=True,
+        ocf_to_net_profit=None,
+        debt_to_asset=None,
+        upcoming_float_90d_ratio=6.0,
+    ) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_server_timing_header_on_create_app() -> None:
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.get("/health")
+        assert resp.status_code == 200
+        st = resp.headers.get("Server-Timing", "")
+        assert "app;dur=" in st

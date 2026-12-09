@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncEngine,
@@ -35,6 +36,22 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         try:
             yield session
             await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+
+
+async def get_read_db() -> AsyncGenerator[AsyncSession, None]:
+    """Read-only DB session: skips commit() on exit and enforces PG statement_timeout."""
+    async with async_session_factory() as session:
+        try:
+            bind = session.get_bind()
+            if bind is not None and bind.dialect.name == "postgresql":
+                await session.execute(text("SET LOCAL statement_timeout = '10000'"))
+        except Exception:
+            pass
+        try:
+            yield session
         except Exception:
             await session.rollback()
             raise
