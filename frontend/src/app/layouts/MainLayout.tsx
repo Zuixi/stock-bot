@@ -13,7 +13,7 @@ import { ModuleSideNav, NavTree, matchActiveKey, type NavItem, type NavNode, typ
 import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer";
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
 import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/content";
-import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE } from "@/app/router/route-manifest";
+import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE, RISK_MODULE_TREE } from "@/app/router/route-manifest";
 import { routeOutletKey } from "@/app/router/routeKey";
 
 const { Header, Content } = Layout;
@@ -85,7 +85,8 @@ export function MainLayout() {
 
   const isMarketRoute = location.pathname === "/market" || location.pathname.startsWith("/market/");
   const isNewsRoute = location.pathname === "/news" || location.pathname.startsWith("/news/");
-  const moduleKey = isMarketRoute ? "market" : isNewsRoute ? "news" : "none";
+  const isRiskRoute = location.pathname === "/risk" || location.pathname.startsWith("/risk/");
+  const moduleKey = isMarketRoute ? "market" : isNewsRoute ? "news" : isRiskRoute ? "risk" : "none";
 
   const newsNavSummaryQuery = useQuery({
     queryKey: ["content-nav-summary"],
@@ -102,8 +103,10 @@ export function MainLayout() {
         ? MARKET_MODULE_TREE
         : isNewsRoute
           ? decorateNewsTree(NEWS_MODULE_TREE, newsNavSummaryQuery.data)
-          : EMPTY_TREE,
-    [isMarketRoute, isNewsRoute, newsNavSummaryQuery.data]
+          : isRiskRoute
+            ? RISK_MODULE_TREE
+            : EMPTY_TREE,
+    [isMarketRoute, isNewsRoute, isRiskRoute, newsNavSummaryQuery.data]
   );
 
   const moduleDefaultOpenKeys = useMemo(() => {
@@ -141,6 +144,7 @@ export function MainLayout() {
 
   const isWideWorkspace =
     moduleTree.length > 0 ||
+    isRiskRoute ||
     location.pathname === "/company" ||
     location.pathname.startsWith("/company/") ||
     location.pathname === "/industry" ||
