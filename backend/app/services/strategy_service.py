@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 import orjson
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis import CacheClient
@@ -347,6 +347,46 @@ async def _load_dossier_red_flags(
     return pledge_by_sid, non_std_audit_sids
 
 
+async def _load_native_60d_features(
+    db: AsyncSession, as_of: date
+) -> dict[int, tuple[float | None, float | None, bool | None, float | None]]:
+    """Compute 20D avg amount (yi) + 60D R2, MA20>MA60, and annualized vol natively in Postgres."""
+    sql = text(
+        """
+        WITH d60 AS (
+            SELECT trade_date, row_number() OVER (ORDER BY trade_date ASC) AS rn
+            FROM (
+                SELECT DISTINCT trade_date FROM daily_quotes
+                WHERE trade_date <= :as_of
+                ORDER BY trade_date DESC LIMIT 60
+            ) t
+        )
+        SELECT
+            q.stock_id,
+            avg(q.amount) FILTER (WHERE d.rn > 40) / 100000.0 AS avg_amount_yi,
+            regr_r2((q.close * coalesce(q.adj_factor, 1))::float8, d.rn::float8) AS trend_r2,
+            (avg(q.close * coalesce(q.adj_factor, 1)) FILTER (WHERE d.rn > 40)
+             > avg(q.close * coalesce(q.adj_factor, 1))) AS ma_bullish,
+            stddev_samp(q.pct_chg::float8 / 100.0) * sqrt(252.0) AS annual_vol
+        FROM daily_quotes q
+        JOIN d60 d ON d.trade_date = q.trade_date
+        WHERE q.trade_date >= (SELECT min(trade_date) FROM d60)
+          AND q.trade_date <= :as_of
+          AND q.close > 0
+        GROUP BY q.stock_id
+        """
+    )
+    out: dict[int, tuple[float | None, float | None, bool | None, float | None]] = {}
+    for r in (await db.execute(sql, {"as_of": as_of})).all():
+        out[int(r.stock_id)] = (
+            float(r.avg_amount_yi) if r.avg_amount_yi is not None else None,
+            float(r.trend_r2) if r.trend_r2 is not None else None,
+            bool(r.ma_bullish) if r.ma_bullish is not None else None,
+            float(r.annual_vol) if r.annual_vol is not None else None,
+        )
+    return out
+
+
 async def _get_or_load_daily_snapshot(
     db: AsyncSession, cache: CacheClient, as_of: date, unlock_days: int
 ) -> _DailySnapshotBundle:
@@ -362,31 +402,6 @@ async def _get_or_load_daily_snapshot(
         if cached is not None and (time.monotonic() - cached.created_mono) < _SNAPSHOT_MEM_TTL:
             return cached
 
-        recent_20_dates = (
-            (
-                await db.execute(
-                    select(DailyQuote.trade_date)
-                    .where(DailyQuote.trade_date <= as_of)
-                    .distinct()
-                    .order_by(DailyQuote.trade_date.desc())
-                    .limit(20)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        min_20d = recent_20_dates[-1] if recent_20_dates else as_of
-
-        avg_amt_sub = (
-            select(
-                DailyQuote.stock_id.label("stock_id"),
-                (func.avg(DailyQuote.amount) / 100000.0).label("avg_amount_yi"),
-            )
-            .where(DailyQuote.trade_date >= min_20d, DailyQuote.trade_date <= as_of)
-            .group_by(DailyQuote.stock_id)
-            .subquery()
-        )
-
         feat_date = (
             await db.execute(
                 select(func.max(StockFeature.asof_date)).where(
@@ -394,6 +409,10 @@ async def _get_or_load_daily_snapshot(
                 )
             )
         ).scalar_one_or_none()
+
+        # Always compute native 60D Postgres features (covers avg_amount_yi + fallback when
+        # stock_features is not yet materialized, returning only ~5.5k rows in ~0.5s once/day)
+        native_60d = await _load_native_60d_features(db, as_of)
 
         core_stmt = (
             select(
@@ -409,7 +428,6 @@ async def _get_or_load_daily_snapshot(
                 DailyBasicIndicator.total_mv,
                 DailyQuote.close.label("q_close"),
                 DailyQuote.pct_chg,
-                avg_amt_sub.c.avg_amount_yi,
                 StockFeature.trend_r2,
                 StockFeature.ma_bullish,
                 StockFeature.annual_volatility,
@@ -424,7 +442,6 @@ async def _get_or_load_daily_snapshot(
                 DailyQuote,
                 (DailyQuote.stock_id == Stock.id) & (DailyQuote.trade_date == as_of),
             )
-            .outerjoin(avg_amt_sub, avg_amt_sub.c.stock_id == Stock.id)
             .outerjoin(
                 StockFeature,
                 (StockFeature.stock_id == Stock.id)
@@ -516,6 +533,9 @@ async def _get_or_load_daily_snapshot(
             if r.total_mv is not None and float(r.total_mv) > 0:
                 mv_entries.append((sw_l1, float(r.total_mv)))
 
+            nat = native_60d.get(sid_i)
+            nat_amt, nat_r2, nat_ma, nat_vol = nat if nat is not None else (None, None, None, None)
+
             rows.append(
                 StockSnapshotRow(
                     symbol=sym,
@@ -530,13 +550,13 @@ async def _get_or_load_daily_snapshot(
                     pe_ttm=float(r.pe_ttm) if r.pe_ttm is not None else None,
                     pb=float(r.pb) if r.pb is not None else None,
                     dv_ratio=float(r.dv_ratio) if r.dv_ratio is not None else None,
-                    avg_amount_yi=float(r.avg_amount_yi) if r.avg_amount_yi is not None else None,
+                    avg_amount_yi=nat_amt,
                     roe=roe_entry[0] if roe_entry else None,
                     report_ann_date=roe_entry[1] if roe_entry else None,
-                    trend_r2=float(r.trend_r2) if r.trend_r2 is not None else None,
-                    ma_bullish=bool(r.ma_bullish) if r.ma_bullish is not None else None,
+                    trend_r2=float(r.trend_r2) if r.trend_r2 is not None else nat_r2,
+                    ma_bullish=bool(r.ma_bullish) if r.ma_bullish is not None else nat_ma,
                     annual_volatility=(
-                        float(r.annual_volatility) if r.annual_volatility is not None else None
+                        float(r.annual_volatility) if r.annual_volatility is not None else nat_vol
                     ),
                     total_return_60d=(
                         float(r.total_return) if r.total_return is not None else None
@@ -660,7 +680,7 @@ async def evaluate_strategy(
         else "none"
     )
     cache_key = (
-        f"strategy:eval:v2:{as_of.isoformat()}:{_config_hash(payload.config)}:"
+        f"strategy:eval:v3:{as_of.isoformat()}:{_config_hash(payload.config)}:"
         f"{payload.benchmark}:{held_hash}"
     )
     if (cached := await cache.get(cache_key)) is not None:
@@ -716,7 +736,7 @@ async def backtest_strategy(
     db: AsyncSession, cache: CacheClient, payload: StrategyBacktestIn
 ) -> StrategyBacktestOut:
     cache_key = (
-        f"strategy:bt:v2:{_config_hash(payload.config)}:{payload.benchmark}:"
+        f"strategy:bt:v3:{_config_hash(payload.config)}:{payload.benchmark}:"
         f"{payload.lookback_years}:{payload.oos_ratio}:{payload.rebalance_days}"
     )
     if (cached := await cache.get(cache_key)) is not None:
@@ -963,19 +983,33 @@ async def backtest_strategy(
             idx = bisect.bisect_right(ds, d) - 1
             return ocf_vals_by_sid[sid][idx] if idx >= 0 else None
 
-        def _build_candidates_and_pool() -> tuple[dict[date, list[StockSnapshotRow]], set[int]]:
-            relaxed_cfg = payload.config.model_copy(
+        # If historical stock_features table is not materialized yet, evaluate backtest
+        # on PIT fundamentals + valuation + liquidity without wiping out the universe
+        bt_config = payload.config
+        if not feat_map and (
+            bt_config.factors.min_trend_r2 is not None or bt_config.factors.require_ma_bullish
+        ):
+            bt_config = bt_config.model_copy(
                 update={
-                    "factors": payload.config.factors.model_copy(
+                    "factors": bt_config.factors.model_copy(
+                        update={"min_trend_r2": None, "require_ma_bullish": False}
+                    )
+                }
+            )
+
+        def _build_candidates_and_pool() -> tuple[dict[date, list[StockSnapshotRow]], set[int]]:
+            relaxed_cfg = bt_config.model_copy(
+                update={
+                    "factors": bt_config.factors.model_copy(
                         update={
                             "min_roe": (
-                                max(-50.0, payload.config.factors.min_roe - 4.0)
-                                if payload.config.factors.min_roe is not None
+                                max(-50.0, bt_config.factors.min_roe - 4.0)
+                                if bt_config.factors.min_roe is not None
                                 else None
                             ),
                             "max_pe_ttm": (
-                                min(300.0, payload.config.factors.max_pe_ttm + 6.0)
-                                if payload.config.factors.max_pe_ttm is not None
+                                min(300.0, bt_config.factors.max_pe_ttm + 6.0)
+                                if bt_config.factors.max_pe_ttm is not None
                                 else None
                             ),
                         }
@@ -1062,7 +1096,7 @@ async def backtest_strategy(
             benchmark_prices,
             regime_by_date,
             candidates_by_date,
-            payload.config,
+            bt_config,
             benchmark=payload.benchmark,
             oos_ratio=payload.oos_ratio,
             rebalance_days=payload.rebalance_days,
