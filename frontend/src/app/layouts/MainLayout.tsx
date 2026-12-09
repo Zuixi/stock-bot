@@ -14,6 +14,7 @@ import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
 import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/content";
 import { prefetchSentimentNavPath } from "@/features/sentiment/prefetch";
+import { prefetchRiskNavPath } from "@/features/risk/prefetch";
 import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE, RISK_MODULE_TREE, SENTIMENT_MODULE_TREE } from "@/app/router/route-manifest";
 import { routeOutletKey } from "@/app/router/routeKey";
 
@@ -160,11 +161,14 @@ export function MainLayout() {
 
   const handleSideNavHover = useCallback(
     (node: NavNode) => {
-      if (isSentimentRoute && node.path) {
+      if (!node.path) return;
+      if (isSentimentRoute) {
         prefetchSentimentNavPath(node.path, queryClient);
+      } else if (isRiskRoute) {
+        prefetchRiskNavPath(node.path, queryClient);
       }
     },
-    [isSentimentRoute, queryClient],
+    [isRiskRoute, isSentimentRoute, queryClient],
   );
 
   return (
@@ -189,7 +193,7 @@ export function MainLayout() {
             nodes={moduleTree}
             defaultOpenKeys={moduleDefaultOpenKeys}
             collapsed={!screens.xxl}
-            onItemHover={isSentimentRoute ? handleSideNavHover : undefined}
+            onItemHover={isSentimentRoute || isRiskRoute ? handleSideNavHover : undefined}
           />
         ) : null}
         <Content style={{ padding: moduleTree.length ? "16px 20px" : "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", overscrollBehavior: "contain", overflowAnchor: "none" }}>

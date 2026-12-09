@@ -1,11 +1,12 @@
 /** Idempotent lazy registration for heavy ECharts chart types & components. */
 import { echarts } from "./echartsCore";
-import { CandlestickChart, TreeChart, TreemapChart } from "echarts/charts";
+import { CandlestickChart, HeatmapChart, TreeChart, TreemapChart } from "echarts/charts";
 import { ToolboxComponent, VisualMapComponent } from "echarts/components";
 
 let klineRegistered = false;
 let treemapRegistered = false;
 let treeRegistered = false;
+let heatmapRegistered = false;
 
 export function ensureKlineCharts(): void {
   if (klineRegistered) return;
@@ -23,4 +24,10 @@ export function ensureTreeCharts(): void {
   if (treeRegistered) return;
   echarts.use([TreeChart]);
   treeRegistered = true;
+}
+
+export function ensureHeatmapCharts(): void {
+  if (heatmapRegistered) return;
+  echarts.use([HeatmapChart, VisualMapComponent]);
+  heatmapRegistered = true;
 }
