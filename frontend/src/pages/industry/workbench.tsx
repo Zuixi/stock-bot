@@ -36,9 +36,11 @@ function Workbench({ dashboard }: { dashboard: Dashboard }) {
             <Col xs={24} lg={14}>
               <Card size="small" title="猪周期阶段定位" extra={extraText("判定因子：猪粮比 · 能繁产能 · 行业盈亏")}>
                 <CyclePhaseStrip cycle={cycle} />
-                <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px dashed var(--border)" }}>
-                  <CostScissorsChart trend={dashboard.trends.price_vs_cost} />
-                </div>
+                {dashboard.trends?.price_vs_cost ? (
+                  <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px dashed var(--border)" }}>
+                    <CostScissorsChart trend={dashboard.trends.price_vs_cost} />
+                  </div>
+                ) : null}
               </Card>
             </Col>
             <Col xs={24} lg={10}>
@@ -48,7 +50,11 @@ function Workbench({ dashboard }: { dashboard: Dashboard }) {
             </Col>
             <Col xs={24} lg={14}>
               <Card size="small" title="生猪价格 vs 行业成本" extra={extraText("月度 · 元/kg")}>
-                <PriceCostChart trend={dashboard.trends.price_vs_cost} />
+                {dashboard.trends?.price_vs_cost ? (
+                  <PriceCostChart trend={dashboard.trends.price_vs_cost} />
+                ) : (
+                  <Empty description="暂无价格与成本趋势数据" />
+                )}
               </Card>
             </Col>
             <Col xs={24} lg={10}>
@@ -58,7 +64,11 @@ function Workbench({ dashboard }: { dashboard: Dashboard }) {
             </Col>
             <Col xs={24} lg={14}>
               <Card size="small" title="能繁母猪存栏趋势" extra={<SourceBadge tier="official" />}>
-                <SowTrendChart trend={dashboard.trends.sow_inventory} />
+                {dashboard.trends?.sow_inventory ? (
+                  <SowTrendChart trend={dashboard.trends.sow_inventory} />
+                ) : (
+                  <Empty description="暂无产能趋势数据" />
+                )}
               </Card>
             </Col>
             <Col xs={24} lg={10}>

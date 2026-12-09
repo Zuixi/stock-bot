@@ -91,6 +91,8 @@ MarketDataJobType = Literal[
     "sentiment_daily",
     "limit_up_stock_facts",
     "concept_members",
+    "company_dossier_backfill",
+    "company_dossier_incremental",
     "reconcile",
     "market_metrics",
 ]

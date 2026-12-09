@@ -116,7 +116,13 @@ class AssertionVerifier:
             if required:
                 raise HTTPException(401, "Authentication credentials required")
             return Principal.anonymous(trace_id=trace_id)
-        return await self.verify_token(token, trace_id=trace_id)
+        try:
+            return await self.verify_token(token, trace_id=trace_id)
+        except HTTPException:
+            if not required:
+                logger.warning("Optional auth token rejected; falling back to anonymous")
+                return Principal.anonymous(trace_id=trace_id)
+            raise
 
 
 verifier = AssertionVerifier()

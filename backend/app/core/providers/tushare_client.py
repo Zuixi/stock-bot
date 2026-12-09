@@ -28,7 +28,7 @@ _F: dict[str, str] = {
     "fut_daily": "ts_code,trade_date,pre_close,pre_settle,open,high,low,close,settle,change1,change2,vol,amount,oi,oi_chg",  # noqa: E501
     "stk_limit": "trade_date,ts_code,pre_close,up_limit,down_limit",
     "income": f"{_FIN_HEAD}total_revenue,revenue,operate_cost,operate_profit,total_profit,n_income,n_income_attr_p,deduct_n_income,basic_eps,diluted_eps,sell_exp,admin_exp,fin_exp,rd_exp",  # noqa: E501
-    "balancesheet": f"{_FIN_HEAD}total_assets,total_liab,total_hldr_eqy_exc_min_int,total_hldr_eqy_inc_min_int,money_cap,accounts_receiv,inventories,fix_assets,intan_assets,st_borrow,lt_borrow,st_note_payable,bond_payable",  # noqa: E501
+    "balancesheet": f"{_FIN_HEAD}total_assets,total_liab,total_hldr_eqy_exc_min_int,total_hldr_eqy_inc_min_int,money_cap,accounts_receiv,inventories,fix_assets,intan_assets,goodwill,st_borrow,lt_borrow,st_note_payable,bond_payable",  # noqa: E501
     "cashflow": f"{_FIN_HEAD}n_cashflow_act,n_cashflow_inv_act,n_cashflow_fin_act,c_cash_equ_end_period,c_paid_goods_s,c_paid_to_for_empl,c_paid_for_taxes,c_recp_from_release_sale_sg",  # noqa: E501
     "fina_indicator": "ts_code,ann_date,end_date,roe,roe_dt,grossprofit_margin,netprofit_margin,debt_to_assets,current_ratio,quick_ratio,bps,ocfps,eps,or_yoy,netprofit_yoy,dt_netprofit_yoy,ar_turn,ca_turn,fa_turn,assets_turn,equity_multi",  # noqa: E501
 }
@@ -56,7 +56,7 @@ def _mk(
 class TuShareClient(RateLimitedSyncProvider):
     """Async-friendly wrapper around ``tushare.pro_api``."""
 
-    request_interval = 0.5
+    request_interval = 0.2
     max_retries = 3
 
     def __init__(self, token: str, max_retries: int = 3) -> None:
@@ -127,6 +127,20 @@ class TuShareClient(RateLimitedSyncProvider):
     fetch_balance_sheet = _mk("balancesheet", f=_F["balancesheet"])
     fetch_cash_flow = _mk("cashflow", f=_F["cashflow"])
     fetch_financial_indicator = _mk("fina_indicator", f=_F["fina_indicator"])
+    fetch_fina_mainbz = _mk("fina_mainbz", "ts_code type start_date end_date")
+    fetch_stk_managers = _mk("stk_managers", "ts_code ann_date start_date end_date")
+    fetch_stk_rewards = _mk("stk_rewards", "ts_code end_date")
+    fetch_dividend = _mk("dividend", "ts_code ann_date record_date ex_date imp_ann_date")
+    fetch_stk_holdertrade = _mk("stk_holdertrade", "ts_code ann_date start_date end_date")
+    fetch_top10_holders = _mk("top10_holders", "ts_code period ann_date start_date end_date")
+    fetch_top10_floatholders = _mk(
+        "top10_floatholders", "ts_code period ann_date start_date end_date"
+    )
+    fetch_stk_holdernumber = _mk("stk_holdernumber", "ts_code enddate start_date end_date")
+    fetch_pledge_stat = _mk("pledge_stat", "ts_code end_date")
+    fetch_fina_audit = _mk("fina_audit", "ts_code ann_date start_date end_date period")
+    fetch_forecast = _mk("forecast", "ts_code ann_date start_date end_date period")
+    fetch_express = _mk("express", "ts_code ann_date start_date end_date period")
 
     async def fetch_stock_basic(
         self, exchange: str, list_status: str = "L", fields: str = _F["stock_basic"]

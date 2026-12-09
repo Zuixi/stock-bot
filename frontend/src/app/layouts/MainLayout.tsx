@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { SearchBar } from "@/features/search/components/SearchBar";
 import { UserMenu, useAuthStore } from "@/features/auth";
-import { ErrorBoundary, ThemeToggle } from "@/shared/ui";
+import { AppFooter, ErrorBoundary, ThemeToggle } from "@/shared/ui";
 import { ModuleSideNav, NavTree, matchActiveKey, type NavItem, type NavNode, type NavVisibility } from "@/features/nav";
 import { WatchlistDrawer } from "@/features/watchlist/components/WatchlistDrawer";
 import { fetchTriageBadge, triageHitCount } from "@/shared/api/triage";
@@ -16,7 +16,7 @@ import { fetchContentNavSummary, type ContentNavSummary } from "@/shared/api/con
 import { MARKET_MODULE_TREE, NAV_ROOTS, NEWS_MODULE_TREE } from "@/app/router/route-manifest";
 import { routeOutletKey } from "@/app/router/routeKey";
 
-const { Header, Content, Footer } = Layout;
+const { Header, Content } = Layout;
 
 const NAV_PRESENTATION: Record<string, { icon: ReactNode; visibility: NavVisibility }> = {
   "/market": { icon: <BarChartOutlined />, visibility: { kind: "public" } },
@@ -38,6 +38,13 @@ const TOP_NAV: NavItem[] = NAV_ROOTS.map((nav) => {
 });
 
 const EMPTY_TREE: NavNode[] = [];
+const TOP_NAV_STYLE: React.CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  border: "none",
+  background: "transparent",
+  justifyContent: "flex-end",
+};
 
 function decorateNewsTree(nodes: NavNode[], summary?: ContentNavSummary): NavNode[] {
   if (!summary) return nodes;
@@ -132,6 +139,13 @@ export function MainLayout() {
     />
   );
 
+  const isWideWorkspace =
+    moduleTree.length > 0 ||
+    location.pathname === "/company" ||
+    location.pathname.startsWith("/company/") ||
+    location.pathname === "/industry" ||
+    location.pathname.startsWith("/industry/");
+
   return (
     <Layout style={{ height: "100dvh", background: "var(--bg-page)", overflow: "hidden" }}>
       <Header style={{ display: "flex", alignItems: "center", gap: 20, padding: "0 24px", borderBottom: "1px solid var(--border)", zIndex: 100, background: "var(--bg-panel)" }}>
@@ -140,7 +154,7 @@ export function MainLayout() {
         </Typography.Title>
         <div style={{ flex: "0 1 220px", minWidth: 0, maxWidth: 560, display: "flex" }}><SearchBar /></div>
         <div data-testid="primary-nav" style={{ flex: "1 1 auto", minWidth: 0, display: "flex" }}>
-          <NavTree nodes={navNodes} mode="horizontal" style={{ flex: 1, minWidth: 0, border: "none", background: "transparent", justifyContent: "flex-end" }} data-testid="top-nav" />
+          <NavTree nodes={navNodes} mode="horizontal" style={TOP_NAV_STYLE} data-testid="top-nav" />
         </div>
         {triageHits != null && triageHits > 0 ? <Badge count={triageHits} size="small">{watchBtn}</Badge> : watchBtn}
         <ThemeToggle />
@@ -149,18 +163,16 @@ export function MainLayout() {
 
       <Layout style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
         {screens.lg ? <ModuleSideNav key={moduleKey} nodes={moduleTree} defaultOpenKeys={moduleDefaultOpenKeys} collapsed={!screens.xxl} /> : null}
-        <Content style={{ padding: moduleTree.length ? "16px 20px" : "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", overscrollBehavior: "contain", overflowAnchor: "none" }}>
-          <div style={moduleTree.length ? undefined : { maxWidth: 1400, margin: "0 auto" }}>
-            <ErrorBoundary key={routeOutletKey(location.pathname)}>
+        <Content style={{ padding: moduleTree.length ? "16px 20px" : "16px 24px", width: "100%", minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", overscrollBehavior: "contain", overflowAnchor: "none" }}>
+          <div style={isWideWorkspace ? undefined : { maxWidth: 1400, margin: "0 auto" }}>
+            <ErrorBoundary resetKey={routeOutletKey(location.pathname)}>
               <Outlet />
             </ErrorBoundary>
-            <Footer style={{ textAlign: "center", color: "var(--text-secondary)", fontSize: 12 }}>
-              本站数据仅供参考，不构成投资建议。StockBot ©{new Date().getFullYear()}
-            </Footer>
           </div>
         </Content>
       </Layout>
 
+      <AppFooter />
       <WatchlistDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </Layout>
   );

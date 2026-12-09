@@ -62,22 +62,23 @@ class BaseWorker(ABC):
             except (json.JSONDecodeError, KeyError, ValueError) as e:
                 logger.error("Malformed message: %s — %s", message.body, e)
                 return
+            # Short-lived DB session to mark running -> release connection BEFORE long process()
             async with async_session_factory() as db:
-                try:
-                    if await task_repo.update_task_status(db, task_id, "running") is None:
-                        logger.warning("Task %s row not found when marking running", task_id)
-                    await db.commit()
-                    res = await self.process(task_id, payload)
+                if await task_repo.update_task_status(db, task_id, "running") is None:
+                    logger.warning("Task %s row not found when marking running", task_id)
+                await db.commit()
+            try:
+                res = await self.process(task_id, payload)
+                async with async_session_factory() as done_db:
                     await task_repo.update_task_status(
-                        db, task_id, "completed", progress=100, result=res
+                        done_db, task_id, "completed", progress=100, result=res
                     )
-                    await db.commit()
-                except Exception as e:
-                    logger.exception("Task %s failed: %s", task_id, e)
-                    await db.rollback()
-                    async with async_session_factory() as err_db:
-                        await task_repo.update_task_status(err_db, task_id, "failed", error=str(e))
-                        await err_db.commit()
+                    await done_db.commit()
+            except Exception as e:
+                logger.exception("Task %s failed: %s", task_id, e)
+                async with async_session_factory() as err_db:
+                    await task_repo.update_task_status(err_db, task_id, "failed", error=str(e))
+                    await err_db.commit()
 
     async def run(self) -> None:
         qname = QUEUES[self.queue_key]

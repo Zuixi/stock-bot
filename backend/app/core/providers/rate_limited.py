@@ -26,12 +26,16 @@ class RateLimitedSyncProvider:
         cls = type(self).__name__
         for attempt in range(1, self.max_retries + 1):
             try:
+                # Hold lock ONLY to reserve the next leaky-bucket slot (microseconds);
+                # release BEFORE sleeping and network I/O so concurrent callers overlap HTTP RT.
                 with self._throttle_lock:
-                    wait = self.request_interval - (time.monotonic() - self._last_request_time)
-                    if wait > 0:
-                        time.sleep(wait)
-                    self._last_request_time = time.monotonic()
-                    res = fn(*args, **kwargs)
+                    now = time.monotonic()
+                    target = max(now, self._last_request_time + self.request_interval)
+                    self._last_request_time = target
+                wait = target - now
+                if wait > 0:
+                    time.sleep(wait)
+                res = fn(*args, **kwargs)
                 return self.normalize_result(res)
             except Exception as exc:
                 self.handle_error(api_name, exc)
@@ -39,7 +43,7 @@ class RateLimitedSyncProvider:
                     "%s %s %d/%d failed: %s", cls, api_name, attempt, self.max_retries, exc
                 )
                 if attempt < self.max_retries:
-                    time.sleep(self.retry_backoff_seconds)
+                    time.sleep(self.retry_backoff_seconds * attempt)
         raise RuntimeError(f"{cls} API '{api_name}' failed after {self.max_retries} retries")
 
     async def invoke_async(
